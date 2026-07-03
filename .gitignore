@@ -1,0 +1,8 @@
+data/
+bin/
+web/node_modules/
+web/dist/*
+!web/dist/index.html
+internal/frontend/dist/*
+!internal/frontend/dist/index.html
+*.log

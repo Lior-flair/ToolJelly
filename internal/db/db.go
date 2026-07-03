@@ -1,0 +1,20 @@
+package db
+
+import (
+	"zero-devops-shell/internal/model"
+
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+)
+
+func Open(path string) (*gorm.DB, error) {
+	database, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Default.LogMode(logger.Warn)})
+	if err != nil {
+		return nil, err
+	}
+	if err := database.AutoMigrate(&model.Server{}, &model.NginxService{}); err != nil {
+		return nil, err
+	}
+	return database, nil
+}

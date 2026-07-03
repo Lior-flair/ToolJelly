@@ -1,0 +1,46 @@
+:root { font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; color: #172033; background: #f5f7fa; font-synthesis: none; }
+* { box-sizing: border-box; }
+html, body, #app { height: 100%; overflow: hidden; }
+body { margin: 0; }
+.shell { height: 100vh; overflow: hidden; }
+.shell > .el-container { min-width: 0; min-height: 0; overflow: hidden; }
+.el-aside { height: 100vh; overflow: hidden; background: #111827; color: white; display: flex; flex-direction: column; }
+.brand { height: 72px; display: flex; gap: 11px; align-items: center; padding: 0 22px; font-weight: 700; }
+.brand-mark { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; background: #4f7cff; }
+.el-aside .el-menu { border: 0; background: transparent; --el-menu-text-color: #9ca3af; --el-menu-hover-bg-color: #1f2937; --el-menu-active-color: white; }
+.el-aside .el-menu-item.is-active { background: #263149; }
+.aside-footer { margin-top: auto; padding: 18px; display: grid; gap: 8px; color: #9ca3af; }
+.el-header { flex: 0 0 72px; height: 72px; background: white; border-bottom: 1px solid #e8ebf0; display: flex; align-items: center; justify-content: space-between; padding: 0 32px; }
+.el-main { min-height: 0; overflow-y: auto; padding: 34px; }
+.page-title { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; }
+h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -.02em; }
+p { color: #738096; margin: 0; }
+.actions, .form-row, .proxy-row { display: flex; gap: 12px; }
+.form-row > * { flex: 1; }
+.muted { color: #8a94a6; font-weight: 400; margin-left: 8px; }
+.config-code { max-height: 60vh; overflow: auto; margin: 0; padding: 20px; background: #101827; color: #dbeafe; border-radius: 8px; line-height: 1.6; white-space: pre-wrap; }
+.narrow { max-width: 900px; }
+.section-label { display: flex; align-items: center; justify-content: space-between; margin: 8px 0; font-weight: 600; }
+.proxy-row { margin-bottom: 10px; }
+.proxy-row .el-input:first-child { max-width: 180px; }
+.el-upload { width: 100%; }
+.el-upload-dragger { width: 100%; }
+.service-preview { margin-bottom: 18px; background: #f8faff; border-color: #dfe7ff; }
+.service-preview .el-card__header div { display: flex; justify-content: space-between; align-items: center; }
+.service-preview .el-card__header small { color: #8490a5; font-weight: 400; }
+.preview-grid { display: grid; grid-template-columns: 120px 1fr 160px; gap: 20px; align-items: center; }
+.preview-grid > div { display: grid; gap: 7px; }
+.preview-grid small { color: #8490a5; }
+.source-browser { height: calc(100vh - 220px); min-height: 480px; display: grid; grid-template-columns: 280px minmax(0, 1fr); border: 1px solid #e3e7ee; border-radius: 8px; overflow: hidden; background: white; }
+.file-tree { overflow-y: auto; border-right: 1px solid #e3e7ee; background: #f8fafc; padding: 8px; }
+.file-tree button { width: 100%; border: 0; background: transparent; border-radius: 6px; padding: 10px; text-align: left; display: grid; gap: 4px; cursor: pointer; color: #334155; }
+.file-tree button:hover, .file-tree button.active { background: #e8efff; color: #315fdb; }
+.file-tree button small { overflow: hidden; text-overflow: ellipsis; color: #8490a5; }
+.file-editor { min-width: 0; display: flex; flex-direction: column; }
+.editor-toolbar { min-height: 58px; padding: 10px 14px; border-bottom: 1px solid #e3e7ee; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.editor-toolbar code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-editor .el-textarea, .file-editor .el-textarea__inner { flex: 1; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
+.file-editor .el-textarea__inner { padding: 18px; background: #101827; color: #dbeafe; font: 13px/1.6 Consolas, monospace; }
+.command-output { background: #101827; color: #dbeafe; border-radius: 7px; padding: 14px; white-space: pre-wrap; max-height: 220px; overflow: auto; }
+.service-option { display: flex; gap: 16px; align-items: center; }
+@media (max-width: 720px) { .el-aside { width: 72px !important; } .brand span:last-child, .el-menu-item { font-size: 0; } .aside-footer { display: none; } .el-main { padding: 18px; } .page-title, .form-row { flex-direction: column; } }

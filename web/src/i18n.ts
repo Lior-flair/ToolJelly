@@ -1,0 +1,78 @@
+import { createI18n } from 'vue-i18n'
+
+const messages = {
+  en: {
+    nav: { servers: 'Servers', nginx: 'Nginx', deploy: 'Deploy', adminToken: 'Admin token', optional: 'Optional', selected: 'Connected', disconnect: 'Disconnect' },
+    common: { actions: 'Actions', cancel: 'Cancel', remove: 'Remove', loading: 'Loading', none: 'None' },
+    server: {
+      title: 'Servers', subtitle: 'Your Nginx hosts in one quiet place.', add: 'Add server', import: 'Import Excel', export: 'Export',
+      ip: 'IP address', port: 'SSH port', user: 'Username', password: 'Password', connect: 'Connect', connected: 'SSH connected',
+      disconnected: 'SSH disconnected', saved: 'Server saved', removed: 'Server removed', empty: 'No servers yet', confirmRemove: 'Remove {ip}?',
+      connectedSynced: 'SSH connected; synchronized {count} Nginx services', syncFailed: 'configuration synchronization failed',
+      importResult: 'Imported {imported}; skipped {skipped}', validRequired: 'Enter valid server details'
+    },
+    nginx: {
+      title: 'Nginx services', subtitle: 'Live configuration discovered from {ip}.', newService: 'New service', port: 'Port',
+      root: 'Root path', proxy: 'Reverse proxy', enabled: 'Enabled', config: 'Config code', editRoot: 'Edit root',
+      empty: 'No server blocks found', editTitle: 'Edit root path', editWarning: 'Only the root directive will change. Configuration is tested before reload.',
+      validateSave: 'Save root', updated: 'Root updated; run Check before reloading', serviceList: 'Service List', sourceFiles: 'Source Files',
+      reset: 'Reset', save: 'Save', selectFile: 'Select a configuration file', fileSaved: 'Configuration saved; run Check before reloading',
+      validationResult: 'Nginx command feedback', reloadBlocked: 'Not executed', check: 'Check', reloadConfig: 'Reload Config',
+      checkPassed: 'Nginx configuration check passed', checkFailed: 'Nginx configuration check failed', reloadComplete: 'Nginx reloaded successfully'
+    },
+    deploy: {
+      title: 'Deploy service', subtitle: 'Create an Nginx service or refresh its existing build.', operation: 'Operation',
+      create: 'New service', replace: 'Replace build only', listenPort: 'Listen port', root: 'Existing root path',
+      proxies: 'Reverse proxies', addRule: 'Add rule', artifacts: 'Build artifacts', drop: 'Drop a ZIP or static files here',
+      zipHint: 'ZIP projects run npm install and npm run build on the server.', createDeploy: 'Create & deploy', replaceBuild: 'Replace build',
+      chooseFile: 'Choose at least one artifact', duplicatePort: 'This port is already configured', existingFiles: 'The root path contains files. Deployment will replace them.',
+      existingTitle: 'Existing files', rootFile: 'Root path points to a file', complete: 'Deployment complete',
+      preview: 'Latest scanned service', previewHint: 'Reference from the most recent Nginx scan', noPreview: 'No existing Nginx service was found.',
+      proxyOn: 'Proxy enabled', proxyOff: 'No proxy', existingService: 'Existing service', selectExisting: 'Select a service to update',
+      selectReference: 'Select a parsed Nginx service for reference',
+      selectExistingRequired: 'Select an existing Nginx service before uploading artifacts'
+    },
+    language: 'Language'
+  },
+  zh: {
+    nav: { servers: '服务器', nginx: 'Nginx 配置', deploy: '部署', adminToken: '管理员令牌', optional: '可选', selected: '已连接', disconnect: '断开连接' },
+    common: { actions: '操作', cancel: '取消', remove: '删除', loading: '加载中', none: '无' },
+    server: {
+      title: '服务器', subtitle: '在一个简洁的界面中管理所有 Nginx 主机。', add: '添加服务器', import: '导入 Excel', export: '导出',
+      ip: 'IP 地址', port: 'SSH 端口', user: '用户名', password: '密码', connect: '连接', connected: 'SSH 已连接',
+      disconnected: 'SSH 已断开', saved: '服务器已保存', removed: '服务器已删除', empty: '暂无服务器', confirmRemove: '确定删除 {ip} 吗？',
+      connectedSynced: 'SSH 已连接，已同步 {count} 个 Nginx 服务', syncFailed: '配置同步失败',
+      importResult: '已导入 {imported} 条，跳过 {skipped} 条', validRequired: '请输入有效的服务器信息'
+    },
+    nginx: {
+      title: 'Nginx 服务', subtitle: '从 {ip} 实时读取的配置。', newService: '新建服务', port: '端口',
+      root: '根目录', proxy: '反向代理', enabled: '已启用', config: '配置代码', editRoot: '编辑根目录',
+      empty: '未找到 server 配置块', editTitle: '编辑根目录', editWarning: '只会修改 root 指令，并在重新加载前校验配置。',
+      validateSave: '保存根目录', updated: '根目录已更新，请先检查再重新加载', serviceList: '服务列表', sourceFiles: '源文件',
+      reset: '重置', save: '保存', selectFile: '请选择配置文件', fileSaved: '配置已保存，请先检查再重新加载',
+      validationResult: 'Nginx 命令反馈', reloadBlocked: '未执行', check: '检查', reloadConfig: '重新加载配置',
+      checkPassed: 'Nginx 配置检查通过', checkFailed: 'Nginx 配置检查失败', reloadComplete: 'Nginx 已成功重新加载'
+    },
+    deploy: {
+      title: '部署服务', subtitle: '创建 Nginx 服务或更新已有构建产物。', operation: '操作类型',
+      create: '新建服务', replace: '仅替换构建产物', listenPort: '监听端口', root: '现有根目录',
+      proxies: '反向代理', addRule: '添加规则', artifacts: '构建产物', drop: '拖入 ZIP 或静态文件',
+      zipHint: 'ZIP 项目会在服务器上执行 npm install 和 npm run build。', createDeploy: '创建并部署', replaceBuild: '替换构建产物',
+      chooseFile: '请至少选择一个文件', duplicatePort: '该端口已被配置', existingFiles: '根目录中已有文件，部署将替换这些文件。',
+      existingTitle: '已有文件', rootFile: '根目录指向了一个文件', complete: '部署完成',
+      preview: '最近扫描的服务', previewHint: '来自最近一次 Nginx 扫描的参考信息', noPreview: '未找到已有的 Nginx 服务。',
+      proxyOn: '已启用代理', proxyOff: '无代理', existingService: '已有服务', selectExisting: '请选择需要更新的服务',
+      selectReference: '选择一个已解析的 Nginx 服务作为参考',
+      selectExistingRequired: '上传构建产物前，请先选择一个已有的 Nginx 服务'
+    },
+    language: '语言'
+  }
+}
+
+const saved = localStorage.getItem('locale')
+export const i18n = createI18n({
+  legacy: false,
+  locale: saved || (navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en'),
+  fallbackLocale: 'en',
+  messages,
+})

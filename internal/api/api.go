@@ -1,0 +1,134 @@
+package api
+
+import (
+	"crypto/subtle"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	appcrypto "zero-devops-shell/internal/crypto"
+	"zero-devops-shell/internal/sshmanager"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+type API struct {
+	DB         *gorm.DB
+	Cipher     *appcrypto.Cipher
+	SSH        *sshmanager.Manager
+	Static     http.FileSystem
+	AdminToken string
+	checkMu    sync.Mutex
+	checks     map[uint]nginxCheck
+}
+
+type nginxCheck struct {
+	Token       string
+	Fingerprint string
+	ExpiresAt   time.Time
+}
+
+func New(database *gorm.DB, cipher *appcrypto.Cipher, manager *sshmanager.Manager) *API {
+	return &API{DB: database, Cipher: cipher, SSH: manager, AdminToken: os.Getenv("ZDS_ADMIN_TOKEN"), checks: make(map[uint]nginxCheck)}
+}
+
+func (a *API) Router() *gin.Engine {
+	r := gin.New()
+	r.Use(gin.Recovery(), gin.LoggerWithConfig(gin.LoggerConfig{SkipPaths: []string{"/api/health"}}))
+	r.GET("/api/health", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"ok": true}) })
+	api := r.Group("/api")
+	api.GET("/servers", a.listServers)
+	api.GET("/servers/export", a.exportServers)
+	api.POST("/servers", a.admin(), a.createServer)
+	api.POST("/servers/import", a.admin(), a.importServers)
+	api.DELETE("/servers/:id", a.admin(), a.deleteServer)
+	api.POST("/servers/:id/connect", a.admin(), a.connectServer)
+	api.DELETE("/servers/:id/connect", a.admin(), a.disconnectServer)
+	api.GET("/servers/:id/nginx", a.listNginx)
+	api.GET("/servers/:id/nginx/files", a.listNginxFiles)
+	api.PUT("/servers/:id/nginx/root", a.admin(), a.updateRoot)
+	api.PUT("/servers/:id/nginx/files", a.admin(), a.saveNginxFile)
+	api.POST("/servers/:id/nginx/check", a.admin(), a.checkNginx)
+	api.POST("/servers/:id/nginx/reload", a.admin(), a.reloadNginx)
+	api.POST("/servers/:id/deploy/validate", a.admin(), a.validateDeployment)
+	api.POST("/servers/:id/deploy", a.admin(), a.deploy)
+
+	r.NoRoute(func(c *gin.Context) {
+		if a.Static == nil {
+			c.Status(http.StatusNotFound)
+			return
+		}
+		name := strings.TrimPrefix(filepath.ToSlash(c.Request.URL.Path), "/")
+		if name == "" {
+			name = "index.html"
+		}
+		if name == "index.html" {
+			a.serveIndex(c)
+			return
+		}
+		if file, err := a.Static.Open(name); err == nil {
+			_ = file.Close()
+			c.FileFromFS(name, a.Static)
+			return
+		}
+		a.serveIndex(c)
+	})
+	return r
+}
+
+func (a *API) serveIndex(c *gin.Context) {
+	file, err := a.Static.Open("index.html")
+	if err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	defer file.Close()
+	content, err := io.ReadAll(file)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "could not load visual interface")
+		return
+	}
+	c.Data(http.StatusOK, "text/html; charset=utf-8", content)
+}
+
+func (a *API) admin() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if a.AdminToken == "" {
+			c.Next()
+			return
+		}
+		got := c.GetHeader("X-Admin-Token")
+		if subtle.ConstantTimeCompare([]byte(got), []byte(a.AdminToken)) != 1 {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "administrator token required"})
+			return
+		}
+		c.Next()
+	}
+}
+
+func idParam(c *gin.Context) (uint, bool) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		fail(c, http.StatusBadRequest, "invalid server id")
+		return 0, false
+	}
+	return uint(id), true
+}
+
+func fail(c *gin.Context, status int, message string) {
+	c.AbortWithStatusJSON(status, gin.H{"error": message})
+}
+
+func copyLimited(dst io.Writer, src io.Reader, max int64) error {
+	_, err := io.Copy(dst, io.LimitReader(src, max+1))
+	return err
+}
+
+var _ fs.File

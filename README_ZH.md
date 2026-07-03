@@ -1,0 +1,75 @@
+# Zero DevOps Shell
+
+一个以单二进制文件运行的 Nginx 服务器与部署管理工具。在 Windows 上双击可执行文件后，程序会在独立的原生 WebView2 窗口中打开内嵌的可视化界面，不会启动浏览器或显示控制台窗口。Go 进程内嵌 Vue 用户界面，使用 SQLite 存储服务器元数据，通过 AES-256-GCM 加密 SSH 密码，并在内存中维护 SSH/SFTP 会话。
+
+## 项目结构
+
+```text
+cmd/server/                 可执行程序入口与内嵌前端
+internal/
+  api/                      HTTP 处理器与部署流程
+  crypto/                   AES-256-GCM 密钥与凭据处理
+  db/                       SQLite/GORM 初始化
+  model/                    持久化模型与安全响应模型
+  nginx/                    可识别花括号层级的 server 块解析器
+  sshmanager/               并发 SSH 会话与 SFTP 上传
+  frontend/                 供 Go 内嵌的生产环境前端副本
+web/
+  src/components/           服务器、Nginx 与部署界面
+  dist/                     Go 内嵌的生产环境前端
+scripts/                    跨平台生产构建脚本
+```
+
+## 实施计划
+
+1. 初始化 SQLite，并在首次启动时创建一个本地 32 字节主密钥。密钥文件和数据库存放在 `ZDS_DATA_DIR` 下。
+2. 服务器表中只保存 AES-GCM 密文；API 响应模型会有意排除凭据。
+3. 管理员可以添加或导入主机。凭据仅在建立 SSH 连接时解密。用户只读接口无需管理员令牌即可访问。
+4. 搜索 `/etc/nginx/**/*.conf`，解析花括号正确配对的 `server {}` 块，并提供端口、根目录、反向代理元数据及只读配置源码。
+5. 配置编辑仅限所选的 `root` 指令，并在重新加载前执行 `nginx -t`。
+6. 校验新服务端口和目标路径，通过 SFTP 上传文件；可选择在远程解压并构建 Node 项目，然后原子替换根目录内容，最后生成并校验 Nginx 服务配置文件。
+7. 先编译 Vue，再将 `web/dist` 嵌入 Go 可执行程序。
+
+每次成功扫描及建立连接后，解析出的 Nginx 服务都会同步到 SQLite。仅当解析内容发生变化时才更新已有记录，并自动插入新增服务、删除远程已不存在的配置块。
+
+## 构建与运行
+
+前置要求：Go 1.23+、Node.js 20+ 和 npm。
+
+Windows：
+
+```powershell
+.\scripts\build.ps1
+.\bin\zero-devops-shell.exe
+```
+
+Linux/macOS：
+
+```sh
+chmod +x scripts/build.sh
+./scripts/build.sh
+./bin/zero-devops-shell
+```
+
+在 Windows 上双击 `bin/zero-devops-shell.exe`，独立的应用程序窗口将自动打开。Windows 10/11 通常已包含所需的 Microsoft Edge WebView2 运行时。生产环境中请设置 `ZDS_ADMIN_TOKEN`，并在用户界面中输入相同的值。导出的表格包含 `EncryptedPassword` 密文列，可在同一个安装实例中直接重新导入，且不会暴露明文密码。手动制作的新导入表格也可将第四列命名为 `Password` 并填写明文；密码会在导入时立即加密。
+
+## 远程主机要求
+
+SSH 账户需要具备 SFTP 访问权限，并有权读取 Nginx 文件、写入 `/etc/nginx/conf.d` 和部署根目录，以及重新加载 Nginx。ZIP 构建还需要安装 `unzip`、Node.js 和 npm。远程构建器支持系统 Node.js 和 `~/.nvm`；存在 `package-lock.json` 时会使用 `npm ci`，并识别 `dist`、`build`、`out` 和 `.output/public` 输出目录。在生产环境中，应使用通过 `sudo` 规则严格限制权限的部署账户，而不是使用不受限制的 root 权限。
+
+## API 概览
+
+- `GET /api/servers`、`GET /api/servers/export`：只读服务器清单
+- `POST /api/servers`、`POST /api/servers/import`、`DELETE /api/servers/:id`：管理操作
+- `POST|DELETE /api/servers/:id/connect`：SSH 会话生命周期管理
+- `GET /api/servers/:id/nginx`：解析后的配置
+- `PUT /api/servers/:id/nginx/root`：仅修改根目录配置
+- `POST /api/servers/:id/nginx/check`：校验配置并签发与当前配置绑定的短期重新加载令牌
+- `POST /api/servers/:id/nginx/reload`：仅在成功校验令牌有效时重新加载
+- `POST /api/servers/:id/deploy/validate`、`POST /api/servers/:id/deploy`：部署操作
+
+配置 `ZDS_ADMIN_TOKEN` 后，所有修改类接口都需要提供 `X-Admin-Token`。
+
+## 安全说明
+
+在将本工具部署到可信网络之外前，应配置 SSH 主机密钥校验；为实现零门槛上手，当前初始脚手架会接受 SSH 主机密钥。面向互联网使用前，请为 HTTP 服务配置 TLS、妥善保护 `data/master.key`、设置管理员令牌，并增加 SSH 主机密钥固定校验。远程命令参数已经过 Shell 引号转义，Nginx 路径也受到限制，但部署操作本身仍会授予较高的文件系统访问权限。
