@@ -55,7 +55,17 @@ chmod +x scripts/build.sh
 
 ## 远程主机要求
 
-SSH 账户需要具备 SFTP 访问权限，并有权读取 Nginx 文件、写入 `/etc/nginx/conf.d` 和部署根目录，以及重新加载 Nginx。ZIP 构建还需要安装 `unzip`、Node.js 和 npm。远程构建器支持系统 Node.js 和 `~/.nvm`；存在 `package-lock.json` 时会使用 `npm ci`，并识别 `dist`、`build`、`out` 和 `.output/public` 输出目录。在生产环境中，应使用通过 `sudo` 规则严格限制权限的部署账户，而不是使用不受限制的 root 权限。
+SSH 账户需要具备 SFTP 访问权限，并有权读取 Nginx 文件、写入 `/etc/nginx/conf.d` 和部署根目录，以及重新加载 Nginx。部署支持 ZIP、单个静态文件或完整本地文件夹，并安全保留相对目录结构。文件夹使用分阶段上传会话，因此每个嵌套文件都能显示精确到字节的内联进度；“仅上传子文件/文件夹”选项用于控制是否移除或保留所选的顶层文件夹。ZIP 构建还需要安装 `unzip`、Node.js 和 npm。远程构建器支持系统 Node.js 和 `~/.nvm`；存在 `package-lock.json` 时会使用 `npm ci`，并识别 `dist`、`build`、`out` 和 `.output/public` 输出目录。界面还会实时显示远程上传、解压、构建和发布阶段。生产环境中应使用通过 `sudo` 规则严格限制权限的部署账户，而不是使用不受限制的 root 权限。
+
+Windows 桌面应用会直接连接其内嵌的本地服务，因此不存在反向代理缓冲。如果主动将 HTTP 应用部署在 Nginx 反向代理后，应针对部署接口关闭请求与响应缓冲，确保上传及 SFTP 流式进度保持实时：
+
+```nginx
+location /api/ {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_request_buffering off;
+    proxy_buffering off;
+}
+```
 
 ## API 概览
 

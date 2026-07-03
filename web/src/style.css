@@ -43,4 +43,17 @@ p { color: #738096; margin: 0; }
 .file-editor .el-textarea__inner { padding: 18px; background: #101827; color: #dbeafe; font: 13px/1.6 Consolas, monospace; }
 .command-output { background: #101827; color: #dbeafe; border-radius: 7px; padding: 14px; white-space: pre-wrap; max-height: 220px; overflow: auto; }
 .service-option { display: flex; gap: 16px; align-items: center; }
+.folder-picker { width: 100%; margin-top: 10px; padding: 10px 12px; border: 1px solid #dcdfe6; border-radius: 7px; display: flex; align-items: center; justify-content: space-between; color: #657186; }
+.folder-picker > div { display: grid; gap: 5px; }
+.inline-progress { margin-top: 18px; padding: 18px; border: 1px solid #dfe5ef; border-radius: 9px; background: #f8fafc; }
+.progress-heading { display: flex; justify-content: space-between; margin-bottom: 10px; }
+.remote-heading { margin-top: 14px; }
+.inline-progress .el-steps { margin-top: 22px; }
+.file-progress-list { max-height: 280px; overflow-y: auto; margin-top: 16px; border: 1px solid #e3e7ee; border-radius: 7px; background: white; }
+.file-progress-row { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr); gap: 18px; align-items: center; padding: 9px 12px; border-bottom: 1px solid #edf0f4; }
+.file-progress-row:last-child { border-bottom: 0; }
+.file-progress-row > div:first-child { min-width: 0; display: flex; justify-content: space-between; gap: 8px; }
+.file-progress-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-progress-row small { flex: none; color: #8a94a6; }
+.dual-progress { display: grid; gap: 5px; }
 @media (max-width: 720px) { .el-aside { width: 72px !important; } .brand span:last-child, .el-menu-item { font-size: 0; } .aside-footer { display: none; } .el-main { padding: 18px; } .page-title, .form-row { flex-direction: column; } }

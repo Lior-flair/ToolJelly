@@ -56,6 +56,27 @@ func (m *Manager) Run(id uint, command string) ([]byte, error) {
 }
 
 func (m *Manager) Upload(id uint, remotePath string, source io.Reader) error {
+	return m.UploadWithProgress(id, remotePath, source, nil)
+}
+
+type progressReader struct {
+	source   io.Reader
+	loaded   int64
+	progress func(int64)
+}
+
+func (r *progressReader) Read(buffer []byte) (int, error) {
+	count, err := r.source.Read(buffer)
+	if count > 0 {
+		r.loaded += int64(count)
+		if r.progress != nil {
+			r.progress(r.loaded)
+		}
+	}
+	return count, err
+}
+
+func (m *Manager) UploadWithProgress(id uint, remotePath string, source io.Reader, progress func(loaded int64)) error {
 	client, err := m.client(id)
 	if err != nil {
 		return err
@@ -73,7 +94,7 @@ func (m *Manager) Upload(id uint, remotePath string, source io.Reader) error {
 		return err
 	}
 	defer target.Close()
-	_, err = io.Copy(target, source)
+	_, err = io.Copy(target, &progressReader{source: source, progress: progress})
 	return err
 }
 

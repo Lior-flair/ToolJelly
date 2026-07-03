@@ -27,6 +27,8 @@ type API struct {
 	AdminToken string
 	checkMu    sync.Mutex
 	checks     map[uint]nginxCheck
+	uploadMu   sync.Mutex
+	uploads    map[string]*uploadSession
 }
 
 type nginxCheck struct {
@@ -36,7 +38,10 @@ type nginxCheck struct {
 }
 
 func New(database *gorm.DB, cipher *appcrypto.Cipher, manager *sshmanager.Manager) *API {
-	return &API{DB: database, Cipher: cipher, SSH: manager, AdminToken: os.Getenv("ZDS_ADMIN_TOKEN"), checks: make(map[uint]nginxCheck)}
+	return &API{
+		DB: database, Cipher: cipher, SSH: manager, AdminToken: os.Getenv("ZDS_ADMIN_TOKEN"),
+		checks: make(map[uint]nginxCheck), uploads: make(map[string]*uploadSession),
+	}
 }
 
 func (a *API) Router() *gin.Engine {
@@ -58,6 +63,8 @@ func (a *API) Router() *gin.Engine {
 	api.POST("/servers/:id/nginx/check", a.admin(), a.checkNginx)
 	api.POST("/servers/:id/nginx/reload", a.admin(), a.reloadNginx)
 	api.POST("/servers/:id/deploy/validate", a.admin(), a.validateDeployment)
+	api.POST("/servers/:id/deploy/uploads", a.admin(), a.startUpload)
+	api.POST("/servers/:id/deploy/uploads/:uploadId/files", a.admin(), a.uploadFile)
 	api.POST("/servers/:id/deploy", a.admin(), a.deploy)
 
 	r.NoRoute(func(c *gin.Context) {

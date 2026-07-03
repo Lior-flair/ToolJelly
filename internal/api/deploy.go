@@ -1,8 +1,10 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -89,7 +91,21 @@ func (a *API) deploy(c *gin.Context) {
 		return
 	}
 	form, err := c.MultipartForm()
-	if err != nil || len(form.File["files"]) == 0 {
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid deployment form")
+		return
+	}
+	var staged *uploadSession
+	uploadID := c.PostForm("uploadId")
+	if uploadID != "" {
+		staged, err = a.takeUpload(id, uploadID)
+		if err != nil {
+			fail(c, http.StatusBadRequest, err.Error())
+			return
+		}
+		defer os.RemoveAll(staged.Directory)
+	}
+	if len(form.File["files"]) == 0 && (staged == nil || len(staged.Files) == 0) {
 		fail(c, http.StatusBadRequest, "at least one artifact is required")
 		return
 	}
@@ -99,21 +115,108 @@ func (a *API) deploy(c *gin.Context) {
 		return
 	}
 	defer a.SSH.Run(id, "rm -rf -- "+shellQuote(workspace))
-	for _, header := range form.File["files"] {
-		source, err := header.Open()
-		if err != nil {
-			fail(c, http.StatusBadRequest, "cannot read artifact")
-			return
+	c.Header("Content-Type", "application/x-ndjson; charset=utf-8")
+	c.Header("Cache-Control", "no-cache")
+	c.Status(http.StatusOK)
+	emit := func(stage, status, message string) {
+		payload, _ := json.Marshal(gin.H{"stage": stage, "status": status, "message": message})
+		_, _ = c.Writer.Write(append(payload, '\n'))
+		c.Writer.Flush()
+	}
+	emitRemoteProgress := func(relative string, loaded, total int64) {
+		payload, _ := json.Marshal(gin.H{
+			"stage": "remote_file", "status": "running", "path": relative,
+			"loaded": loaded, "total": total,
+		})
+		_, _ = c.Writer.Write(append(payload, '\n'))
+		c.Writer.Flush()
+	}
+	failStream := func(stage string, err error) {
+		emit(stage, "error", err.Error())
+	}
+
+	paths := form.Value["paths"]
+	var archiveRemote string
+	emit("remote_upload", "running", "Transferring artifacts to the remote workspace")
+	transferred := 0
+	if staged != nil {
+		for _, artifact := range staged.Files {
+			source, openErr := os.Open(artifact.LocalPath)
+			if openErr != nil {
+				failStream("remote_upload", fmt.Errorf("cannot read staged artifact %s", artifact.RelativePath))
+				return
+			}
+			remoteFile := path.Join(workspace, artifact.RelativePath)
+			lastUpdate := time.Time{}
+			uploadErr := a.SSH.UploadWithProgress(id, remoteFile, source, func(loaded int64) {
+				if loaded >= artifact.Size || time.Since(lastUpdate) >= 100*time.Millisecond {
+					emitRemoteProgress(artifact.RelativePath, loaded, artifact.Size)
+					lastUpdate = time.Now()
+				}
+			})
+			source.Close()
+			if uploadErr != nil {
+				failStream("remote_upload", fmt.Errorf("artifact upload failed for %s: %w", artifact.RelativePath, uploadErr))
+				return
+			}
+			emitRemoteProgress(artifact.RelativePath, artifact.Size, artifact.Size)
+			transferred++
 		}
-		name := path.Base(strings.ReplaceAll(header.Filename, "\\", "/"))
-		err = a.SSH.Upload(id, path.Join(workspace, name), source)
-		source.Close()
-		if err != nil {
-			fail(c, http.StatusBadGateway, "artifact upload failed")
-			return
+	} else {
+		for index, header := range form.File["files"] {
+			source, openErr := header.Open()
+			if openErr != nil {
+				failStream("remote_upload", fmt.Errorf("cannot read artifact %s", header.Filename))
+				return
+			}
+			relative := header.Filename
+			if index < len(paths) && paths[index] != "" {
+				relative = paths[index]
+			}
+			relative, pathErr := safeRelativeArtifactPath(relative)
+			if pathErr != nil {
+				source.Close()
+				failStream("remote_upload", pathErr)
+				return
+			}
+			remoteFile := path.Join(workspace, relative)
+			total := header.Size
+			lastUpdate := time.Time{}
+			uploadErr := a.SSH.UploadWithProgress(id, remoteFile, source, func(loaded int64) {
+				if loaded >= total || time.Since(lastUpdate) >= 100*time.Millisecond {
+					emitRemoteProgress(relative, loaded, total)
+					lastUpdate = time.Now()
+				}
+			})
+			source.Close()
+			if uploadErr != nil {
+				failStream("remote_upload", fmt.Errorf("artifact upload failed for %s: %w", relative, uploadErr))
+				return
+			}
+			emitRemoteProgress(relative, total, total)
+			if archiveRemote == "" && strings.EqualFold(path.Ext(relative), ".zip") {
+				archiveRemote = remoteFile
+			}
+			transferred++
 		}
 	}
-	build := `set -eu
+	emit("remote_upload", "done", fmt.Sprintf("Transferred %d files", transferred))
+
+	outputMarker := path.Join(workspace, ".zero-output")
+	if archiveRemote != "" {
+		emit("unzip", "running", "Unzipping package on the remote server")
+		unzipCommand := `set -eu
+command -v unzip >/dev/null 2>&1 || { echo "Remote build prerequisite missing: unzip" >&2; exit 20; }
+mkdir -p ` + shellQuote(path.Join(workspace, "source")) + `
+unzip -q -o ` + shellQuote(archiveRemote) + ` -d ` + shellQuote(path.Join(workspace, "source"))
+		if output, err := a.SSH.Run(id, unzipCommand); err != nil {
+			failStream("unzip", fmt.Errorf("remote unzip failed: %v: %s", err, output))
+			return
+		}
+		emit("unzip", "done", "Package unzipped")
+
+		emit("build", "running", "Installing dependencies and running the production build")
+		build := `set -eu
 HOME=${HOME:-$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6)}
 export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 if [ -s "$HOME/.nvm/nvm.sh" ]; then
@@ -121,36 +224,45 @@ if [ -s "$HOME/.nvm/nvm.sh" ]; then
   . "$NVM_DIR/nvm.sh"
   nvm use default >/dev/null 2>&1 || nvm use --lts >/dev/null 2>&1 || true
 fi
-cd ` + shellQuote(workspace) + `
-archive=$(find . -maxdepth 1 -type f -name '*.zip' -print -quit)
-if [ -n "$archive" ]; then
-  command -v unzip >/dev/null 2>&1 || { echo "Remote build prerequisite missing: unzip" >&2; exit 20; }
-  mkdir source
-  unzip -q "$archive" -d source
-  cd source
-  pkg=$(find . -name package.json -not -path '*/node_modules/*' -print -quit)
-  if [ -n "$pkg" ]; then
-    cd "$(dirname "$pkg")"
-    command -v node >/dev/null 2>&1 || { echo "Remote build prerequisite missing: node. Install Node.js system-wide or under ~/.nvm." >&2; exit 21; }
-    command -v npm >/dev/null 2>&1 || { echo "Remote build prerequisite missing: npm. Non-interactive SSH PATH=$PATH" >&2; exit 22; }
-    echo "Using node $(node --version), npm $(npm --version)"
-    if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
-    npm run build
-    out=
-    for candidate in dist build out .output/public; do [ -d "$candidate" ] && out=$candidate && break; done
-    [ -n "$out" ] || { echo "Build completed but no output directory was found (checked dist, build, out, .output/public)." >&2; exit 23; }
-  else
-    out=.
-  fi
+cd ` + shellQuote(path.Join(workspace, "source")) + `
+pkg=$(find . -name package.json -not -path '*/node_modules/*' -print -quit)
+if [ -n "$pkg" ]; then
+  cd "$(dirname "$pkg")"
+  command -v node >/dev/null 2>&1 || { echo "Remote build prerequisite missing: node. Install Node.js system-wide or under ~/.nvm." >&2; exit 21; }
+  command -v npm >/dev/null 2>&1 || { echo "Remote build prerequisite missing: npm. Non-interactive SSH PATH=$PATH" >&2; exit 22; }
+  echo "Using node $(node --version), npm $(npm --version)"
+  if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
+  npm run build
+  out=
+  for candidate in dist build out .output/public; do [ -d "$candidate" ] && out=$candidate && break; done
+  [ -n "$out" ] || { echo "Build completed but no output directory was found (checked dist, build, out, .output/public)." >&2; exit 23; }
+  printf %s "$PWD/$out" > ` + shellQuote(outputMarker) + `
 else
-  out=.
-fi
+  printf %s "$PWD" > ` + shellQuote(outputMarker) + `
+fi`
+		if output, err := a.SSH.Run(id, build); err != nil {
+			failStream("build", fmt.Errorf("build failed: %v: %s", err, output))
+			return
+		}
+		emit("build", "done", "Dependencies installed and build completed")
+	} else {
+		if _, err := a.SSH.Run(id, "printf %s "+shellQuote(workspace)+" > "+shellQuote(outputMarker)); err != nil {
+			failStream("remote_upload", fmt.Errorf("could not prepare uploaded folder: %w", err))
+			return
+		}
+	}
+
+	emit("publish", "running", "Publishing final artifacts to the Nginx root")
+	publish := `set -eu
+out=$(cat ` + shellQuote(outputMarker) + `)
+[ -d "$out" ] || { echo "Build output does not exist: $out" >&2; exit 24; }
 find ` + shellQuote(root) + ` -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 cp -a "$out"/. ` + shellQuote(root) + `/`
-	if output, err := a.SSH.Run(id, build); err != nil {
-		fail(c, http.StatusBadGateway, fmt.Sprintf("build failed: %v: %s", err, output))
+	if output, err := a.SSH.Run(id, publish); err != nil {
+		failStream("publish", fmt.Errorf("final artifact publication failed: %v: %s", err, output))
 		return
 	}
+	emit("publish", "done", "Final artifacts published")
 	if mode == "create" {
 		proxies := c.PostFormArray("proxyPath")
 		targets := c.PostFormArray("proxyTarget")
@@ -165,17 +277,25 @@ cp -a "$out"/. ` + shellQuote(root) + `/`
 		confPath := fmt.Sprintf("/etc/nginx/conf.d/zero-devops-%d.conf", port)
 		command := "printf %s " + shellQuote(conf) + " > " + shellQuote(confPath)
 		if output, err := a.SSH.Run(id, command); err != nil {
-			fail(c, http.StatusBadGateway, fmt.Sprintf("nginx update failed: %v: %s", err, output))
+			failStream("nginx", fmt.Errorf("nginx update failed: %v: %s", err, output))
 			return
 		}
 		testOutput, reloadOutput, validationErr := a.validateAndReload(id)
 		if validationErr != nil {
 			_, _ = a.SSH.Run(id, "rm -f -- "+shellQuote(confPath))
-			failWithOutput(c, validationErr, testOutput, reloadOutput)
+			failStream("nginx", fmt.Errorf("%v: %s %s", validationErr, testOutput, reloadOutput))
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"deployed": true, "testOutput": testOutput, "reloadOutput": reloadOutput})
-		return
+		emit("nginx", "done", strings.TrimSpace(testOutput+" "+reloadOutput))
 	}
-	c.JSON(http.StatusOK, gin.H{"deployed": true})
+	emit("complete", "done", "Deployment completed")
+}
+
+func safeRelativeArtifactPath(value string) (string, error) {
+	value = strings.ReplaceAll(value, "\\", "/")
+	clean := path.Clean(strings.TrimSpace(value))
+	if clean == "." || clean == "" || path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") || strings.ContainsRune(clean, '\x00') {
+		return "", fmt.Errorf("invalid artifact path %q", value)
+	}
+	return clean, nil
 }

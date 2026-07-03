@@ -55,7 +55,17 @@ On Windows, double-click `bin/zero-devops-shell.exe`; its dedicated application 
 
 ## Remote host requirements
 
-The SSH account needs SFTP access and permission to read Nginx files, write `/etc/nginx/conf.d` and deployment roots, and reload Nginx. ZIP builds also require `unzip`, Node.js, and npm. The remote builder supports system Node.js and `~/.nvm`, uses `npm ci` when `package-lock.json` exists, and recognizes `dist`, `build`, `out`, and `.output/public` output directories. In production, use a tightly scoped deployment account with `sudo` rules rather than unrestricted root access.
+The SSH account needs SFTP access and permission to read Nginx files, write `/etc/nginx/conf.d` and deployment roots, and reload Nginx. Deployments accept ZIP files, individual static files, or complete local folders while preserving safe relative paths. Folder files use a staged upload session so every nested item has byte-accurate inline progress; the “Sub-files/Folders Only” option controls whether the selected top-level folder is stripped or preserved. ZIP builds also require `unzip`, Node.js, and npm. The remote builder supports system Node.js and `~/.nvm`, uses `npm ci` when `package-lock.json` exists, and recognizes `dist`, `build`, `out`, and `.output/public` output directories. The UI also streams remote upload, unzip, build, and publication stages. In production, use a tightly scoped deployment account with `sudo` rules rather than unrestricted root access.
+
+The Windows desktop application connects directly to its embedded localhost server, so no reverse proxy buffers uploads. If the HTTP application is deliberately exposed behind Nginx, disable request and response buffering for deployment routes so upload and streamed SFTP progress remain live:
+
+```nginx
+location /api/ {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_request_buffering off;
+    proxy_buffering off;
+}
+```
 
 ## API summary
 
