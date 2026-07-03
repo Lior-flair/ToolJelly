@@ -275,11 +275,13 @@ if (__VLS_ctx.form.mode === 'create') {
         // @ts-ignore
         const __VLS_5 = __VLS_asFunctionalComponent(__VLS_4, new __VLS_4({
             modelValue: (__VLS_ctx.previewSelection),
+            filterable: true,
             placeholder: (__VLS_ctx.$t('deploy.selectReference')),
             ...{ style: {} },
         }));
         const __VLS_6 = __VLS_5({
             modelValue: (__VLS_ctx.previewSelection),
+            filterable: true,
             placeholder: (__VLS_ctx.$t('deploy.selectReference')),
             ...{ style: {} },
         }, ...__VLS_functionalComponentArgsRest(__VLS_5));
@@ -407,12 +409,14 @@ if (__VLS_ctx.form.mode === 'replace') {
     const __VLS_41 = __VLS_asFunctionalComponent(__VLS_40, new __VLS_40({
         ...{ 'onChange': {} },
         modelValue: (__VLS_ctx.selectedService),
+        filterable: true,
         placeholder: (__VLS_ctx.$t('deploy.selectExisting')),
         ...{ style: {} },
     }));
     const __VLS_42 = __VLS_41({
         ...{ 'onChange': {} },
         modelValue: (__VLS_ctx.selectedService),
+        filterable: true,
         placeholder: (__VLS_ctx.$t('deploy.selectExisting')),
         ...{ style: {} },
     }, ...__VLS_functionalComponentArgsRest(__VLS_41));

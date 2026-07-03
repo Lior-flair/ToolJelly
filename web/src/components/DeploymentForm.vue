@@ -207,7 +207,7 @@ onMounted(scanLatest)
     <el-card v-if="form.mode === 'create'" class="service-preview" shadow="never" v-loading="scanLoading">
       <template #header><div><strong>{{ $t('deploy.preview') }}</strong><small>{{ $t('deploy.previewHint') }}</small></div></template>
       <template v-if="services.length">
-        <el-select v-model="previewSelection" :placeholder="$t('deploy.selectReference')" style="width: 100%; margin-bottom: 16px">
+        <el-select v-model="previewSelection" filterable :placeholder="$t('deploy.selectReference')" style="width: 100%; margin-bottom: 16px">
           <el-option v-for="service in services" :key="serviceKey(service)" :value="serviceKey(service)" :label="`:${service.listenPort} — ${service.rootPath}`" />
         </el-select>
       <div v-if="previewService" class="preview-grid">
@@ -222,7 +222,7 @@ onMounted(scanLatest)
       <el-form label-position="top">
         <el-form-item :label="$t('deploy.operation')"><el-segmented v-model="form.mode" :options="[{ label: $t('deploy.create'), value: 'create' }, { label: $t('deploy.replace'), value: 'replace' }]" /></el-form-item>
         <el-form-item v-if="form.mode === 'replace'" :label="$t('deploy.existingService')" required>
-          <el-select v-model="selectedService" :placeholder="$t('deploy.selectExisting')" style="width: 100%" @change="chooseService">
+          <el-select v-model="selectedService" filterable :placeholder="$t('deploy.selectExisting')" style="width: 100%" @change="chooseService">
             <el-option v-for="service in services" :key="serviceKey(service)" :value="serviceKey(service)" :label="`:${service.listenPort} — ${service.rootPath}`">
               <div class="service-option"><strong>:{{ service.listenPort }}</strong><code>{{ service.rootPath }}</code></div>
             </el-option>

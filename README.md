@@ -36,14 +36,26 @@ Parsed Nginx services are synchronized into SQLite after every successful scan a
 
 Prerequisites: Go 1.23+, Node.js 20+, and npm.
 
-Windows:
+### Local development with hot reload
+
+The Windows development launcher keeps the production architecture: a native WebView2 window, the Go API, SQLite, and the Vue UI. Vue is loaded from Vite for instant HMR; Air watches Go files, rebuilds the GUI development executable, and restarts it after backend changes. Development data is isolated under `data-dev/`.
 
 ```powershell
-.\scripts\build.ps1
+.\scripts\dev.ps1
+```
+
+The first run downloads the pinned Air watcher through `go run`. Press `Ctrl+C` to stop both watchers. Vite output is written under `tmp/`.
+
+### Standalone Windows executable
+
+The dedicated distribution script performs a clean npm install, builds Vue, refreshes the embedded assets, runs Go tests, and compiles the console-free GUI executable:
+
+```powershell
+.\scripts\build-exe.ps1
 .\bin\zero-devops-shell.exe
 ```
 
-Linux/macOS:
+`scripts/build.ps1` remains as a compatibility alias. Linux/macOS:
 
 ```sh
 chmod +x scripts/build.sh

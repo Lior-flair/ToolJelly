@@ -36,14 +36,26 @@ scripts/                    跨平台生产构建脚本
 
 前置要求：Go 1.23+、Node.js 20+ 和 npm。
 
-Windows：
+### 本地热更新开发
+
+Windows 开发启动器会保持与生产版本一致的架构：原生 WebView2 窗口、Go API、SQLite 和 Vue 界面。Vue 从 Vite 加载并即时热更新；Air 会监听 Go 文件，在后端发生变化时重新构建并启动 GUI 开发程序。开发数据独立保存在 `data-dev/` 下。
 
 ```powershell
-.\scripts\build.ps1
+.\scripts\dev.ps1
+```
+
+首次运行会通过 `go run` 下载锁定版本的 Air 监听器。按 `Ctrl+C` 可停止两个监听进程。Vite 日志位于 `tmp/` 下。
+
+### 独立 Windows 可执行文件
+
+专用发布脚本会执行干净的 npm 安装、构建 Vue、刷新内嵌资源、运行 Go 测试，并编译不显示控制台的 GUI 可执行文件：
+
+```powershell
+.\scripts\build-exe.ps1
 .\bin\zero-devops-shell.exe
 ```
 
-Linux/macOS：
+`scripts/build.ps1` 保留为兼容入口。Linux/macOS：
 
 ```sh
 chmod +x scripts/build.sh

@@ -46,6 +46,9 @@ func main() {
 		log.Fatal(err)
 	}
 	url := browserURL(listener.Addr().String())
+	if developmentURL := os.Getenv("ZDS_UI_URL"); developmentURL != "" {
+		url = developmentURL
+	}
 	server := &http.Server{Handler: router}
 	go func() {
 		if err := server.Serve(listener); err != nil && err != http.ErrServerClosed {
