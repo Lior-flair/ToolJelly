@@ -2,7 +2,14 @@ import { createI18n } from 'vue-i18n'
 
 const messages = {
   en: {
-    nav: { servers: 'Servers', nginx: 'Nginx', deploy: 'Deploy', adminToken: 'Admin token', optional: 'Optional', selected: 'Connected', disconnect: 'Disconnect' },
+    nav: {
+      servers: 'Servers', nginx: 'Nginx', deploy: 'Deploy', selected: 'Connected', disconnect: 'Disconnect',
+      adminPassword: 'Admin password', createAdminPassword: 'First-run admin setup', enterPassword: 'Enter admin password',
+      minimumPassword: 'At least 8 characters', createAdmin: 'Create administrator', logout: 'Log out',
+      checkingPassword: 'Authenticating…', adminLoggedIn: 'Administrator logged in', loginRequired: 'Login required',
+      setupRequired: 'Create an admin password to continue', passwordLength: 'Use at least 8 characters',
+      adminCreated: 'Administrator password created', loginSuccess: 'Administrator login successful'
+    },
     common: { actions: 'Actions', cancel: 'Cancel', remove: 'Remove', loading: 'Loading', none: 'None' },
     server: {
       title: 'Servers', subtitle: 'Your Nginx hosts in one quiet place.', add: 'Add server', import: 'Import Excel', export: 'Export',
@@ -25,6 +32,9 @@ const messages = {
       create: 'New service', replace: 'Replace build only', listenPort: 'Listen port', root: 'Existing root path',
       proxies: 'Reverse proxies', addRule: 'Add rule', artifacts: 'Build artifacts', drop: 'Drop a ZIP or static files here',
       zipHint: 'ZIP projects run npm install and npm run build on the server.', createDeploy: 'Create & deploy', replaceBuild: 'Replace build',
+      zipAutoDeploy: 'ZIP will be automatically built and deployed.',
+      createCompleteTitle: 'Service created', createCompleteMessage: 'The new service was created successfully.', returnToServices: 'View Nginx services',
+      replaceComplete: 'Replaced successfully, please visit the site in your browser',
       orFolder: 'Or select an entire local folder', chooseFolder: 'Choose folder', folderSelected: '{count} folder files selected',
       subFilesOnly: 'Sub-files/Folders Only',
       progressTitle: 'Deployment progress', close: 'Close',
@@ -41,7 +51,14 @@ const messages = {
     language: 'Language'
   },
   zh: {
-    nav: { servers: '服务器', nginx: 'Nginx 配置', deploy: '部署', adminToken: '管理员令牌', optional: '可选', selected: '已连接', disconnect: '断开连接' },
+    nav: {
+      servers: '服务器', nginx: 'Nginx 配置', deploy: '部署', selected: '已连接', disconnect: '断开连接',
+      adminPassword: '管理员密码', createAdminPassword: '首次管理员设置', enterPassword: '请输入管理员密码',
+      minimumPassword: '至少 8 个字符', createAdmin: '创建管理员', logout: '退出登录',
+      checkingPassword: '正在认证…', adminLoggedIn: '管理员已登录', loginRequired: '需要登录',
+      setupRequired: '请先创建管理员密码', passwordLength: '密码至少需要 8 个字符',
+      adminCreated: '管理员密码已创建', loginSuccess: '管理员登录成功'
+    },
     common: { actions: '操作', cancel: '取消', remove: '删除', loading: '加载中', none: '无' },
     server: {
       title: '服务器', subtitle: '在一个简洁的界面中管理所有 Nginx 主机。', add: '添加服务器', import: '导入 Excel', export: '导出',
@@ -64,6 +81,9 @@ const messages = {
       create: '新建服务', replace: '仅替换构建产物', listenPort: '监听端口', root: '现有根目录',
       proxies: '反向代理', addRule: '添加规则', artifacts: '构建产物', drop: '拖入 ZIP 或静态文件',
       zipHint: 'ZIP 项目会在服务器上执行 npm install 和 npm run build。', createDeploy: '创建并部署', replaceBuild: '替换构建产物',
+      zipAutoDeploy: 'ZIP 将自动构建并部署。',
+      createCompleteTitle: '服务创建完成', createCompleteMessage: '新服务已成功创建。', returnToServices: '查看 Nginx 服务',
+      replaceComplete: '替换成功，请在浏览器中访问站点',
       orFolder: '或选择整个本地文件夹', chooseFolder: '选择文件夹', folderSelected: '已选择文件夹中的 {count} 个文件',
       subFilesOnly: '仅上传子文件/文件夹',
       progressTitle: '部署进度', close: '关闭',

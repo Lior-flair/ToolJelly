@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { api, messageOf } from './api'
@@ -11,20 +11,91 @@ import type { Server } from './types'
 const selected = ref<Server>()
 const active = ref('servers')
 const refreshKey = ref(0)
-const token = ref(sessionStorage.getItem('adminToken') || '')
+const adminPassword = ref('')
+const adminConfigured = ref(false)
+const adminValid = ref(false)
+const adminChecking = ref(false)
+let loginTimer: ReturnType<typeof setTimeout> | undefined
+let authRequestVersion = 0
 const { locale, t } = useI18n()
 
 function selectServer(server: Server) {
   selected.value = server
   active.value = 'nginx'
 }
-function saveToken() {
-  sessionStorage.setItem('adminToken', token.value)
+function onPasswordInput() {
+  authRequestVersion++
+  adminValid.value = false
+  if (loginTimer) clearTimeout(loginTimer)
+  if (adminConfigured.value && adminPassword.value) loginTimer = setTimeout(loginAdmin, 500)
+}
+async function loadAdminStatus() {
+  try {
+    const { data } = await api.get('/admin/status')
+    adminConfigured.value = !!data.configured
+    if (adminConfigured.value && sessionStorage.getItem('adminToken')) await verifyAdmin()
+    else {
+      sessionStorage.removeItem('adminToken')
+      adminValid.value = false
+    }
+  } catch (error) { ElMessage.error(messageOf(error)) }
+}
+async function setupAdmin() {
+  if (adminPassword.value.length < 8) {
+    ElMessage.warning(t('nav.passwordLength'))
+    return
+  }
+  adminChecking.value = true
+  try {
+    const { data } = await api.post('/admin/setup', { password: adminPassword.value })
+    sessionStorage.setItem('adminToken', data.token)
+    adminPassword.value = ''
+    adminConfigured.value = true
+    adminValid.value = true
+    ElMessage.success(t('nav.adminCreated'))
+  } catch (error) { ElMessage.error(messageOf(error)) }
+  finally { adminChecking.value = false }
+}
+async function loginAdmin() {
+  if (!adminPassword.value) return
+  const requestVersion = ++authRequestVersion
+  adminChecking.value = true
+  try {
+    const { data } = await api.post('/admin/login', { password: adminPassword.value })
+    if (requestVersion !== authRequestVersion) return
+    sessionStorage.setItem('adminToken', data.token)
+    adminPassword.value = ''
+    adminValid.value = true
+    ElMessage.success(t('nav.loginSuccess'))
+  } catch {
+    if (requestVersion === authRequestVersion) adminValid.value = false
+  } finally {
+    if (requestVersion === authRequestVersion) adminChecking.value = false
+  }
+}
+async function logoutAdmin() {
+  try { await api.post('/admin/logout') } catch { /* Session may already be expired. */ }
+  sessionStorage.removeItem('adminToken')
+  adminPassword.value = ''
+  adminValid.value = false
+}
+async function verifyAdmin() {
+  const requestVersion = ++authRequestVersion
+  adminChecking.value = true
+  try {
+    await api.get('/admin/verify')
+    if (requestVersion === authRequestVersion) adminValid.value = true
+  } catch {
+    if (requestVersion === authRequestVersion) adminValid.value = false
+  } finally {
+    if (requestVersion === authRequestVersion) adminChecking.value = false
+  }
 }
 function changeLocale(value: string) {
   locale.value = value
   localStorage.setItem('locale', value)
 }
+onMounted(loadAdminStatus)
 async function disconnect() {
   if (!selected.value) return
   try {
@@ -46,8 +117,16 @@ async function disconnect() {
         <el-menu-item index="deploy" :disabled="!selected">{{ $t('nav.deploy') }}</el-menu-item>
       </el-menu>
       <div class="aside-footer">
-        <small>{{ $t('nav.adminToken') }}</small>
-        <el-input v-model="token" type="password" show-password :placeholder="$t('nav.optional')" @change="saveToken" />
+        <small>{{ adminConfigured ? $t('nav.adminPassword') : $t('nav.createAdminPassword') }}</small>
+        <el-input v-if="!adminValid" v-model="adminPassword" type="password" show-password
+          :placeholder="adminConfigured ? $t('nav.enterPassword') : $t('nav.minimumPassword')"
+          @input="onPasswordInput" @keyup.enter="adminConfigured ? loginAdmin() : setupAdmin()" />
+        <el-button v-if="!adminConfigured" type="primary" size="small" :loading="adminChecking" @click="setupAdmin">{{ $t('nav.createAdmin') }}</el-button>
+        <el-button v-else-if="adminValid" size="small" @click="logoutAdmin">{{ $t('nav.logout') }}</el-button>
+        <div class="admin-status">
+          <span v-if="adminChecking">{{ $t('nav.checkingPassword') }}</span>
+          <span v-else :class="{ valid: adminValid, invalid: !adminValid }">{{ adminValid ? $t('nav.adminLoggedIn') : (adminConfigured ? $t('nav.loginRequired') : $t('nav.setupRequired')) }}</span>
+        </div>
         <small>{{ $t('language') }}</small>
         <el-select :model-value="locale" @change="changeLocale"><el-option label="English" value="en" /><el-option label="中文" value="zh" /></el-select>
       </div>
@@ -65,7 +144,7 @@ async function disconnect() {
       </el-header>
       <el-main>
         <ServerList v-if="active === 'servers'" @select="selectServer" />
-        <NginxDashboard v-else-if="active === 'nginx' && selected" :server="selected" :key="refreshKey" @deploy="active = 'deploy'" />
+        <NginxDashboard v-else-if="active === 'nginx' && selected" :server="selected" :admin-valid="adminValid" :key="refreshKey" @deploy="active = 'deploy'" />
         <DeploymentForm v-else-if="active === 'deploy' && selected" :server="selected" @deployed="refreshKey++; active = 'nginx'" />
       </el-main>
     </el-container>

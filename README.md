@@ -24,7 +24,7 @@ scripts/                    cross-platform production builds
 
 1. Bootstrap SQLite and create a local 32-byte master key on first start. The key file and database live under `ZDS_DATA_DIR`.
 2. Store only AES-GCM ciphertext in the server table; API response models intentionally omit credentials.
-3. Let administrators add/import hosts, then decrypt credentials only while opening an SSH connection. User/read-only endpoints remain available without an admin token.
+3. On first run, create an administrator password. Only its bcrypt hash is stored in SQLite; successful logins receive a short-lived in-memory session token. SSH credentials are decrypted only while opening a connection.
 4. Discover `/etc/nginx/**/*.conf`, parse balanced `server {}` blocks, and expose port/root/proxy metadata plus read-only source.
 5. Restrict configuration edits to the selected `root` directive. Run `nginx -t` before reload.
 6. Validate new service ports and destination paths, upload via SFTP, optionally unzip/build Node projects remotely, atomically replace root contents, then generate and validate the Nginx server file.
@@ -63,7 +63,7 @@ chmod +x scripts/build.sh
 ./bin/zero-devops-shell
 ```
 
-On Windows, double-click `bin/zero-devops-shell.exe`; its dedicated application window opens automatically. Windows 10/11 normally includes the required Microsoft Edge WebView2 runtime. For production, set `ZDS_ADMIN_TOKEN`; enter the same value in the UI. Exported spreadsheets contain an `EncryptedPassword` column so they can be imported back into the same installation without exposing plaintext. Imports also accept a write-only plaintext `Password` fourth column for newly prepared workbooks.
+On Windows, double-click `bin/zero-devops-shell.exe`; its dedicated application window opens automatically. Windows 10/11 normally includes the required Microsoft Edge WebView2 runtime. On first run, create the local administrator password in the sidebar; no PowerShell environment variable is required. Exported spreadsheets contain an `EncryptedPassword` column so they can be imported back into the same installation without exposing plaintext. Imports also accept a write-only plaintext `Password` fourth column for newly prepared workbooks.
 
 ## Remote host requirements
 
@@ -90,8 +90,8 @@ location /api/ {
 - `POST /api/servers/:id/nginx/reload`: reload only with a valid successful-check token
 - `POST /api/servers/:id/deploy/validate`, `POST /api/servers/:id/deploy`: deployment
 
-Mutating endpoints require `X-Admin-Token` when `ZDS_ADMIN_TOKEN` is configured.
+Mutating endpoints always require an authenticated administrator session. The UI sends the random session token in `X-Admin-Token`; the administrator password itself is never stored in browser storage.
 
 ## Security notes
 
-Host-key verification is intentionally marked for configuration before exposing this tool beyond a trusted network; the initial scaffold accepts SSH host keys for zero-friction onboarding. Put the HTTP service behind TLS, protect `data/master.key`, set an admin token, and add SSH host-key pinning before internet-facing use. Remote command arguments are shell-quoted and Nginx paths are constrained, but deployment inherently grants powerful filesystem access.
+Host-key verification is intentionally marked for configuration before exposing this tool beyond a trusted network; the initial scaffold accepts SSH host keys for zero-friction onboarding. Put the HTTP service behind TLS, protect `data/master.key` and the SQLite database, choose a strong administrator password, and add SSH host-key pinning before internet-facing use. Remote command arguments are shell-quoted and Nginx paths are constrained, but deployment inherently grants powerful filesystem access.

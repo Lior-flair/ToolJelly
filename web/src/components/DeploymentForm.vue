@@ -140,8 +140,15 @@ async function submit() {
     })
     consume(String(response.data || ''), true)
     if (streamError) throw new Error(streamError)
-    ElMessage.success(t('deploy.complete'))
-    emit('deployed')
+    if (form.mode === 'create') {
+      await ElMessageBox.alert(t('deploy.createCompleteMessage'), t('deploy.createCompleteTitle'), {
+        type: 'success',
+        confirmButtonText: t('deploy.returnToServices'),
+      })
+      emit('deployed')
+    } else {
+      ElMessage.success(t('deploy.replaceComplete'))
+    }
   } catch (e) { ElMessage.error(messageOf(e)) } finally { busy.value = false }
 }
 function selectFolder(event: Event) {
@@ -241,7 +248,7 @@ onMounted(scanLatest)
         </template>
         <el-form-item :label="$t('deploy.artifacts')">
           <el-upload v-model:file-list="files" drag multiple :auto-upload="false" accept=".zip,.html,.css,.js,.map,.json,.png,.jpg,.jpeg,.svg,.ico" @change="selectRegularFiles">
-            <div>{{ $t('deploy.drop') }}</div><small>{{ $t('deploy.zipHint') }}</small>
+            <div>{{ $t('deploy.drop') }}</div><small>{{ form.mode === 'replace' ? $t('deploy.zipAutoDeploy') : $t('deploy.zipHint') }}</small>
           </el-upload>
           <div class="folder-picker">
             <div><span>{{ folderFiles.length ? $t('deploy.folderSelected', { count: folderFiles.length }) : $t('deploy.orFolder') }}</span>

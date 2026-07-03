@@ -1,11 +1,9 @@
 package api
 
 import (
-	"crypto/subtle"
 	"io"
 	"io/fs"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -20,15 +18,16 @@ import (
 )
 
 type API struct {
-	DB         *gorm.DB
-	Cipher     *appcrypto.Cipher
-	SSH        *sshmanager.Manager
-	Static     http.FileSystem
-	AdminToken string
-	checkMu    sync.Mutex
-	checks     map[uint]nginxCheck
-	uploadMu   sync.Mutex
-	uploads    map[string]*uploadSession
+	DB       *gorm.DB
+	Cipher   *appcrypto.Cipher
+	SSH      *sshmanager.Manager
+	Static   http.FileSystem
+	checkMu  sync.Mutex
+	checks   map[uint]nginxCheck
+	uploadMu sync.Mutex
+	uploads  map[string]*uploadSession
+	adminMu  sync.Mutex
+	sessions map[string]time.Time
 }
 
 type nginxCheck struct {
@@ -39,8 +38,9 @@ type nginxCheck struct {
 
 func New(database *gorm.DB, cipher *appcrypto.Cipher, manager *sshmanager.Manager) *API {
 	return &API{
-		DB: database, Cipher: cipher, SSH: manager, AdminToken: os.Getenv("ZDS_ADMIN_TOKEN"),
+		DB: database, Cipher: cipher, SSH: manager,
 		checks: make(map[uint]nginxCheck), uploads: make(map[string]*uploadSession),
+		sessions: make(map[string]time.Time),
 	}
 }
 
@@ -49,6 +49,11 @@ func (a *API) Router() *gin.Engine {
 	r.Use(gin.Recovery(), gin.LoggerWithConfig(gin.LoggerConfig{SkipPaths: []string{"/api/health"}}))
 	r.GET("/api/health", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"ok": true}) })
 	api := r.Group("/api")
+	api.GET("/admin/status", a.adminStatus)
+	api.POST("/admin/setup", a.setupAdmin)
+	api.POST("/admin/login", a.loginAdmin)
+	api.GET("/admin/verify", a.verifyAdmin)
+	api.POST("/admin/logout", a.logoutAdmin)
 	api.GET("/servers", a.listServers)
 	api.GET("/servers/export", a.exportServers)
 	api.POST("/servers", a.admin(), a.createServer)
@@ -107,13 +112,8 @@ func (a *API) serveIndex(c *gin.Context) {
 
 func (a *API) admin() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if a.AdminToken == "" {
-			c.Next()
-			return
-		}
-		got := c.GetHeader("X-Admin-Token")
-		if subtle.ConstantTimeCompare([]byte(got), []byte(a.AdminToken)) != 1 {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "administrator token required"})
+		if !a.validAdminSession(c.GetHeader("X-Admin-Token")) {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "administrator authentication required"})
 			return
 		}
 		c.Next()

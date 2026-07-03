@@ -24,7 +24,7 @@ scripts/                    跨平台生产构建脚本
 
 1. 初始化 SQLite，并在首次启动时创建一个本地 32 字节主密钥。密钥文件和数据库存放在 `ZDS_DATA_DIR` 下。
 2. 服务器表中只保存 AES-GCM 密文；API 响应模型会有意排除凭据。
-3. 管理员可以添加或导入主机。凭据仅在建立 SSH 连接时解密。用户只读接口无需管理员令牌即可访问。
+3. 首次运行时创建管理员密码。SQLite 仅保存 bcrypt 哈希；登录成功后会签发短期内存会话令牌。SSH 凭据仅在建立连接时解密。
 4. 搜索 `/etc/nginx/**/*.conf`，解析花括号正确配对的 `server {}` 块，并提供端口、根目录、反向代理元数据及只读配置源码。
 5. 配置编辑仅限所选的 `root` 指令，并在重新加载前执行 `nginx -t`。
 6. 校验新服务端口和目标路径，通过 SFTP 上传文件；可选择在远程解压并构建 Node 项目，然后原子替换根目录内容，最后生成并校验 Nginx 服务配置文件。
@@ -63,7 +63,7 @@ chmod +x scripts/build.sh
 ./bin/zero-devops-shell
 ```
 
-在 Windows 上双击 `bin/zero-devops-shell.exe`，独立的应用程序窗口将自动打开。Windows 10/11 通常已包含所需的 Microsoft Edge WebView2 运行时。生产环境中请设置 `ZDS_ADMIN_TOKEN`，并在用户界面中输入相同的值。导出的表格包含 `EncryptedPassword` 密文列，可在同一个安装实例中直接重新导入，且不会暴露明文密码。手动制作的新导入表格也可将第四列命名为 `Password` 并填写明文；密码会在导入时立即加密。
+在 Windows 上双击 `bin/zero-devops-shell.exe`，独立的应用程序窗口将自动打开。Windows 10/11 通常已包含所需的 Microsoft Edge WebView2 运行时。首次运行时直接在侧边栏创建本地管理员密码，无需设置 PowerShell 环境变量。导出的表格包含 `EncryptedPassword` 密文列，可在同一个安装实例中直接重新导入，且不会暴露明文密码。手动制作的新导入表格也可将第四列命名为 `Password` 并填写明文；密码会在导入时立即加密。
 
 ## 远程主机要求
 
@@ -90,8 +90,8 @@ location /api/ {
 - `POST /api/servers/:id/nginx/reload`：仅在成功校验令牌有效时重新加载
 - `POST /api/servers/:id/deploy/validate`、`POST /api/servers/:id/deploy`：部署操作
 
-配置 `ZDS_ADMIN_TOKEN` 后，所有修改类接口都需要提供 `X-Admin-Token`。
+所有修改类接口始终需要已认证的管理员会话。界面通过 `X-Admin-Token` 发送随机会话令牌；管理员密码本身不会保存在浏览器存储中。
 
 ## 安全说明
 
-在将本工具部署到可信网络之外前，应配置 SSH 主机密钥校验；为实现零门槛上手，当前初始脚手架会接受 SSH 主机密钥。面向互联网使用前，请为 HTTP 服务配置 TLS、妥善保护 `data/master.key`、设置管理员令牌，并增加 SSH 主机密钥固定校验。远程命令参数已经过 Shell 引号转义，Nginx 路径也受到限制，但部署操作本身仍会授予较高的文件系统访问权限。
+在将本工具部署到可信网络之外前，应配置 SSH 主机密钥校验；为实现零门槛上手，当前初始脚手架会接受 SSH 主机密钥。面向互联网使用前，请为 HTTP 服务配置 TLS、妥善保护 `data/master.key` 和 SQLite 数据库、选择强管理员密码，并增加 SSH 主机密钥固定校验。远程命令参数已经过 Shell 引号转义，Nginx 路径也受到限制，但部署操作本身仍会授予较高的文件系统访问权限。

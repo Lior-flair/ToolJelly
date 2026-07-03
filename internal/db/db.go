@@ -13,7 +13,7 @@ func Open(path string) (*gorm.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := database.AutoMigrate(&model.Server{}, &model.NginxService{}); err != nil {
+	if err := database.AutoMigrate(&model.Server{}, &model.NginxService{}, &model.AdminCredential{}); err != nil {
 		return nil, err
 	}
 	return database, nil

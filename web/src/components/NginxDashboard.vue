@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, messageOf } from '../api'
 import type { NginxBlock, NginxConfigFile, Server } from '../types'
 import { useI18n } from 'vue-i18n'
 
-const props = defineProps<{ server: Server }>()
+const props = defineProps<{ server: Server; adminValid: boolean }>()
 const { t } = useI18n()
 defineEmits<{ deploy: [] }>()
 const blocks = ref<NginxBlock[]>([])
@@ -97,6 +97,9 @@ async function reloadConfig() {
   } finally { reloading.value = false }
 }
 onMounted(load)
+watch(() => props.adminValid, valid => {
+  if (!valid && activeTab.value === 'files') activeTab.value = 'services'
+})
 </script>
 
 <template>
@@ -118,7 +121,7 @@ onMounted(load)
       <el-table-column :label="$t('common.actions')" width="230" align="right"><template #default="{ row }"><el-button text @click="code = row">{{ $t('nginx.config') }}</el-button><el-button type="primary" plain @click="edit(row)">{{ $t('nginx.editRoot') }}</el-button></template></el-table-column>
     </el-table>
       </el-tab-pane>
-      <el-tab-pane :label="$t('nginx.sourceFiles')" name="files">
+      <el-tab-pane v-if="adminValid" :label="$t('nginx.sourceFiles')" name="files">
         <div class="source-browser" v-loading="loading">
           <aside class="file-tree">
             <button v-for="file in files" :key="file.path" :class="{ active: selectedFile?.path === file.path }" @click="selectFile(file)">

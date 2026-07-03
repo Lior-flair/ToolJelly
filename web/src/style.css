@@ -10,6 +10,9 @@ body { margin: 0; }
 .el-aside .el-menu { border: 0; background: transparent; --el-menu-text-color: #9ca3af; --el-menu-hover-bg-color: #1f2937; --el-menu-active-color: white; }
 .el-aside .el-menu-item.is-active { background: #263149; }
 .aside-footer { margin-top: auto; padding: 18px; display: grid; gap: 8px; color: #9ca3af; }
+.admin-status { min-height: 18px; font-size: 12px; }
+.admin-status .valid { color: #67c23a; }
+.admin-status .invalid { color: #f56c6c; }
 .el-header { flex: 0 0 72px; height: 72px; background: white; border-bottom: 1px solid #e8ebf0; display: flex; align-items: center; justify-content: space-between; padding: 0 32px; }
 .el-main { min-height: 0; overflow-y: auto; padding: 34px; }
 .page-title { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 24px; }
