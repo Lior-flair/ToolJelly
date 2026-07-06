@@ -4,6 +4,7 @@ import "time"
 
 type Server struct {
 	ID                uint      `gorm:"primaryKey" json:"id"`
+	Name              string    `json:"name"`
 	IP                string    `gorm:"not null;index:idx_server_endpoint,unique" json:"ip"`
 	Port              int       `gorm:"not null;index:idx_server_endpoint,unique" json:"port"`
 	Username          string    `gorm:"not null" json:"username"`
@@ -14,6 +15,7 @@ type Server struct {
 
 type ServerView struct {
 	ID        uint      `json:"id"`
+	Name      string    `json:"name"`
 	IP        string    `json:"ip"`
 	Port      int       `json:"port"`
 	Username  string    `json:"username"`
@@ -42,5 +44,5 @@ type AdminCredential struct {
 }
 
 func (s Server) View() ServerView {
-	return ServerView{ID: s.ID, IP: s.IP, Port: s.Port, Username: s.Username, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
+	return ServerView{ID: s.ID, Name: s.Name, IP: s.IP, Port: s.Port, Username: s.Username, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
 }

@@ -25,9 +25,9 @@ func (a *API) exportServers(c *gin.Context) {
 	defer book.Close()
 	sheet := "Servers"
 	_ = book.SetSheetName("Sheet1", sheet)
-	_ = book.SetSheetRow(sheet, "A1", &[]any{"IP", "Port", "Username", "EncryptedPassword"})
+	_ = book.SetSheetRow(sheet, "A1", &[]any{"Name", "IP", "Port", "Username", "EncryptedPassword"})
 	for i, server := range servers {
-		_ = book.SetSheetRow(sheet, fmt.Sprintf("A%d", i+2), &[]any{server.IP, server.Port, server.Username, server.EncryptedPassword})
+		_ = book.SetSheetRow(sheet, fmt.Sprintf("A%d", i+2), &[]any{server.Name, server.IP, server.Port, server.Username, server.EncryptedPassword})
 	}
 	buffer := new(bytes.Buffer)
 	if err := book.Write(buffer); err != nil {
@@ -62,32 +62,43 @@ func (a *API) importServers(c *gin.Context) {
 		return
 	}
 	imported, skipped := 0, 0
-	passwordEncrypted := len(rows) > 0 && len(rows[0]) >= 4 && strings.EqualFold(strings.TrimSpace(rows[0][3]), "EncryptedPassword")
+	hasName := len(rows) > 0 && len(rows[0]) >= 5 && strings.EqualFold(strings.TrimSpace(rows[0][0]), "Name")
+	passwordColumn := 3
+	if hasName {
+		passwordColumn = 4
+	}
+	passwordEncrypted := len(rows) > 0 && len(rows[0]) > passwordColumn && strings.EqualFold(strings.TrimSpace(rows[0][passwordColumn]), "EncryptedPassword")
 	for i, row := range rows {
-		if i == 0 || len(row) < 4 {
+		if i == 0 || len(row) <= passwordColumn {
 			continue
 		}
-		port, portErr := strconv.Atoi(strings.TrimSpace(row[1]))
-		if net.ParseIP(strings.TrimSpace(row[0])) == nil || portErr != nil || port < 1 || port > 65535 || row[2] == "" || row[3] == "" {
+		offset := 0
+		name := ""
+		if hasName {
+			name = strings.TrimSpace(row[0])
+			offset = 1
+		}
+		port, portErr := strconv.Atoi(strings.TrimSpace(row[offset+1]))
+		if net.ParseIP(strings.TrimSpace(row[offset])) == nil || portErr != nil || port < 1 || port > 65535 || row[offset+2] == "" || row[passwordColumn] == "" {
 			skipped++
 			continue
 		}
 		var encrypted string
 		if passwordEncrypted {
-			encrypted = strings.TrimSpace(row[3])
+			encrypted = strings.TrimSpace(row[passwordColumn])
 			// Reject ciphertext from another installation or a damaged workbook.
 			if _, err := a.Cipher.Decrypt(encrypted); err != nil {
 				skipped++
 				continue
 			}
 		} else {
-			encrypted, err = a.Cipher.Encrypt(row[3])
+			encrypted, err = a.Cipher.Encrypt(row[passwordColumn])
 			if err != nil {
 				skipped++
 				continue
 			}
 		}
-		server := model.Server{IP: strings.TrimSpace(row[0]), Port: port, Username: strings.TrimSpace(row[2]), EncryptedPassword: encrypted}
+		server := model.Server{Name: name, IP: strings.TrimSpace(row[offset]), Port: port, Username: strings.TrimSpace(row[offset+2]), EncryptedPassword: encrypted}
 		result := a.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&server)
 		if result.Error != nil || result.RowsAffected == 0 {
 			skipped++

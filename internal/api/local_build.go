@@ -45,19 +45,20 @@ func prepareLocalArtifacts(session *uploadSession, report localBuildReporter) ([
 	}
 
 	sourceDir := filepath.Join(session.Directory, "local-source")
-	report("unzip", "running", "Extracting ZIP in the local temporary workspace")
+	report("unzip", "running", fmt.Sprintf("Extracting %s (%.2f MB) in the isolated local workspace", archive.RelativePath, float64(archive.Size)/(1024*1024)))
 	if err := extractZIPSecurely(archive.LocalPath, sourceDir); err != nil {
 		return nil, fmt.Errorf("local ZIP extraction failed: %w", err)
 	}
-	report("unzip", "done", "ZIP extracted locally")
+	report("unzip", "done", "ZIP extraction and path traversal safety checks completed")
 
 	projectDir, packageJSON, err := findProjectRoot(sourceDir)
 	if err != nil {
 		return nil, err
 	}
+	report("prepare", "done", fmt.Sprintf("Project root detected: %s", filepath.Base(projectDir)))
 	outputDir := projectDir
 	if packageJSON != "" {
-		report("build", "running", "Detecting local Node.js runtime")
+		report("build", "running", fmt.Sprintf("package.json detected at %s; inspecting Node.js runtime", filepath.Base(projectDir)))
 		node, err := prepareNodeRuntime(session.Directory)
 		if err != nil {
 			return nil, err
@@ -75,29 +76,66 @@ func prepareLocalArtifacts(session *uploadSession, report localBuildReporter) ([
 		if useCleanInstall {
 			installArgs[0] = "ci"
 		}
-		if output, installErr := runNPM(projectDir, env, node, installArgs...); installErr != nil {
-			if useCleanInstall && isNPMLockUsageError(output) {
+		report("build", "running", fmt.Sprintf("Starting npm %s in the isolated dependency cache", installArgs[0]))
+		installOutput, installErr := runNPM(projectDir, env, node, installArgs...)
+		if installErr != nil {
+			if useCleanInstall && isNPMLockUsageError(installOutput) {
 				report("build", "running", "package-lock.json is unusable or out of sync; falling back to temporary npm install")
 				fallbackOutput, fallbackErr := runNPM(projectDir, env, node, "install", "--no-audit", "--no-fund")
 				if fallbackErr != nil {
-					return nil, fmt.Errorf("local npm dependency installation failed after npm ci fallback: %w\n%s\n%s", fallbackErr, output, fallbackOutput)
+					return nil, fmt.Errorf("local npm dependency installation failed after npm ci fallback: %w\n%s\n%s", fallbackErr, installOutput, fallbackOutput)
 				}
+				installOutput = fallbackOutput
 			} else {
-				return nil, fmt.Errorf("local npm dependency installation failed: %w\n%s", installErr, output)
+				return nil, fmt.Errorf("local npm dependency installation failed: %w\n%s", installErr, installOutput)
 			}
 		}
-		if output, err := runNPM(projectDir, env, node, "run", "build"); err != nil {
-			return nil, fmt.Errorf("local npm build failed: %w\n%s", err, output)
+		if summary := commandOutputSummary(installOutput); summary != "" {
+			report("build", "running", "npm dependency output:\n"+summary)
+		}
+		report("build", "running", fmt.Sprintf("npm %s completed; starting npm run build", installArgs[0]))
+		buildOutput, buildErr := runNPM(projectDir, env, node, "run", "build")
+		if buildErr != nil {
+			return nil, fmt.Errorf("local npm build failed: %w\n%s", buildErr, buildOutput)
+		}
+		if summary := commandOutputSummary(buildOutput); summary != "" {
+			report("build", "running", "npm build output:\n"+summary)
 		}
 		outputDir, err = detectBuildOutput(projectDir)
 		if err != nil {
 			return nil, err
 		}
-		report("build", "done", "Local npm build completed")
+		report("build", "done", fmt.Sprintf("Local npm build completed; output directory detected: %s", filepath.Base(outputDir)))
 	} else {
 		report("build", "done", "No package.json found; ZIP is treated as pre-built static artifacts")
 	}
-	return collectLocalArtifacts(outputDir)
+	artifacts, err := collectLocalArtifacts(outputDir)
+	if err == nil {
+		var total int64
+		for _, artifact := range artifacts {
+			total += artifact.Size
+		}
+		report("prepare", "done", fmt.Sprintf("Collected %d publishable files (%.2f MB)", len(artifacts), float64(total)/(1024*1024)))
+	}
+	return artifacts, err
+}
+
+func commandOutputSummary(output string) string {
+	lines := strings.Split(strings.ReplaceAll(output, "\r\n", "\n"), "\n")
+	meaningful := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			meaningful = append(meaningful, trimmed)
+		}
+	}
+	if len(meaningful) > 8 {
+		meaningful = meaningful[len(meaningful)-8:]
+	}
+	summary := strings.Join(meaningful, "\n")
+	if len(summary) > 1600 {
+		summary = summary[len(summary)-1600:]
+	}
+	return summary
 }
 
 func hasUsableNPMLock(projectDir string) bool {
@@ -209,6 +247,7 @@ func runCommand(directory string, env []string, name string, args ...string) (st
 	command := exec.Command(name, args...)
 	command.Dir = directory
 	command.Env = env
+	configureHiddenProcess(command)
 	output, err := command.CombinedOutput()
 	return string(output), err
 }

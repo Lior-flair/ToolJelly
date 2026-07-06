@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { api, messageOf } from './api'
@@ -16,7 +16,9 @@ const adminPassword = ref('')
 const adminConfigured = ref(false)
 const adminValid = ref(false)
 const adminChecking = ref(false)
-const guideVisible = ref(false)
+type Activity = { time: string; text: string; tone?: 'ok' | 'error' | 'info' }
+const logs = ref<Activity[]>([])
+const consoleOpen = ref(true)
 let loginTimer: ReturnType<typeof setTimeout> | undefined
 let authRequestVersion = 0
 const { locale, t } = useI18n()
@@ -99,21 +101,17 @@ function changeLocale(value: string) {
 }
 async function initialize() {
   await loadAdminStatus()
-  if (localStorage.getItem('onboardingCompleted') !== '1') guideVisible.value = true
+  addLog(t('console.initialized'))
 }
-function completeGuide() {
-  localStorage.setItem('onboardingCompleted', '1')
-}
-async function openGuide() {
-  active.value = 'servers'
-  await nextTick()
-  guideVisible.value = true
+function addLog(text: string, tone: Activity['tone'] = 'ok') {
+  logs.value.unshift({ time: new Date().toLocaleTimeString([], { hour12: false }), text, tone })
 }
 onMounted(initialize)
 async function disconnect() {
   if (!selected.value) return
   try {
     await api.delete(`/servers/${selected.value.id}/connect`)
+    addLog(t('console.disconnected', { server: selected.value.name || selected.value.ip }), 'info')
     selected.value = undefined
     active.value = 'servers'
     ElMessage.success(t('server.disconnected'))
@@ -122,10 +120,14 @@ async function disconnect() {
 </script>
 
 <template>
+  <div class="app-frame">
+    <div class="os-bar"><span class="os-dots">● ● ●</span><span>ZERO DEVOPS SHELL / CONTROL WORKSPACE</span><div><button @click="changeLocale(locale === 'zh' ? 'en' : 'zh')">{{ locale === 'zh' ? 'EN' : '中文' }}</button><span>v0.1.0</span></div></div>
   <el-container class="shell">
-    <el-aside width="224px">
-      <div class="brand"><span class="brand-mark">Z</span><span>Zero DevOps</span></div>
+    <el-aside width="256px">
+      <div class="brand"><span class="brand-mark">Z</span><span>Zero DevOps<br><small>Shell Control</small></span></div>
       <el-menu v-model:default-active="active" @select="active = $event">
+        <span class="nav-label">{{ $t('nav.workspace') }}</span>
+        <el-menu-item class="menu-guide" index="guide"><span>00</span>{{ $t('guide.open') }}</el-menu-item>
         <el-menu-item class="menu-servers" index="servers">{{ $t('nav.servers') }}</el-menu-item>
         <el-menu-item class="menu-nginx" index="nginx" :disabled="!selected">{{ $t('nav.nginx') }}</el-menu-item>
         <el-menu-item class="menu-deploy" index="deploy" :disabled="!selected">{{ $t('nav.deploy') }}</el-menu-item>
@@ -143,18 +145,14 @@ async function disconnect() {
             <span v-else :class="{ valid: adminValid, invalid: !adminValid }">{{ adminValid ? $t('nav.adminLoggedIn') : (adminConfigured ? $t('nav.loginRequired') : $t('nav.setupRequired')) }}</span>
           </div>
         </div>
-        <el-button class="guide-button" plain size="small" @click="openGuide">{{ $t('guide.open') }}</el-button>
-        <div class="language-guide-area">
-          <small>{{ $t('language') }}</small>
-          <el-select :model-value="locale" @change="changeLocale"><el-option label="English" value="en" /><el-option label="中文" value="zh" /></el-select>
-        </div>
+        <div class="security-card"><small>{{ $t('nav.securityTitle') }}</small><strong>◈ {{ $t('nav.securityState') }}</strong><span>{{ $t('nav.securityHint') }}</span></div>
       </div>
     </el-aside>
     <el-container>
       <el-header>
         <div>
-          <strong>{{ active === 'servers' ? $t('server.title') : selected?.ip }}</strong>
-          <span v-if="selected" class="muted"> {{ selected.username }} · {{ selected.port }}</span>
+          <small class="session-label">{{ $t('nav.activeSession') }}</small>
+          <strong>{{ selected ? `ssh ${selected.username}@${selected.ip}:${selected.port}` : active === 'guide' ? 'guide://getting-started' : 'local://server-registry' }}</strong>
         </div>
         <div v-if="selected" class="actions">
           <el-tag type="success" effect="plain">{{ $t('nav.selected') }}</el-tag>
@@ -162,11 +160,16 @@ async function disconnect() {
         </div>
       </el-header>
       <el-main class="workspace-main">
-        <ServerList v-if="active === 'servers'" @select="selectServer" />
-        <NginxDashboard v-else-if="active === 'nginx' && selected" :server="selected" :admin-valid="adminValid" :key="refreshKey" @deploy="active = 'deploy'" />
-        <DeploymentForm v-else-if="active === 'deploy' && selected" :server="selected" @deployed="refreshKey++; active = 'nginx'" />
+        <OnboardingGuide v-if="active === 'guide'" />
+        <ServerList v-else-if="active === 'servers'" @select="server => { addLog(t('console.connected', { server: server.name || server.ip, ip: server.ip })); selectServer(server) }" @activity="addLog" />
+        <NginxDashboard v-else-if="active === 'nginx' && selected" :server="selected" :admin-valid="adminValid" :key="refreshKey" @deploy="active = 'deploy'" @activity="addLog" />
+        <DeploymentForm v-else-if="active === 'deploy' && selected" :server="selected" :admin-valid="adminValid" @deployed="refreshKey++; active = 'nginx'; addLog(t('console.deployed'))" />
       </el-main>
     </el-container>
-    <OnboardingGuide v-model="guideVisible" @completed="completeGuide" />
   </el-container>
+  <section class="activity-console" :class="{ collapsed: !consoleOpen }">
+    <header @click="consoleOpen = !consoleOpen"><strong><span>&gt;_</span> {{ $t('console.title') }}</strong><em>{{ $t('console.count', { count: logs.length }) }}</em><div><button @click.stop="logs = []">{{ $t('console.clear') }}</button><button @click.stop="consoleOpen = !consoleOpen">{{ consoleOpen ? '×' : '⌃' }}</button></div></header>
+    <ol v-if="consoleOpen"><li v-for="(log, index) in logs" :key="`${log.time}-${index}`" :class="log.tone"><span>{{ logs.length - index }}.</span><code>[{{ log.time }}] {{ log.text }}</code></li></ol>
+  </section>
+  </div>
 </template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { api, messageOf } from '../api'
 import type { NginxBlock, NginxConfigFile, Server } from '../types'
@@ -7,7 +7,7 @@ import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{ server: Server; adminValid: boolean }>()
 const { t } = useI18n()
-defineEmits<{ deploy: [] }>()
+const emit = defineEmits<{ deploy: []; activity: [text: string, tone?: 'ok' | 'error' | 'info'] }>()
 const blocks = ref<NginxBlock[]>([])
 const files = ref<NginxConfigFile[]>([])
 const loading = ref(false)
@@ -23,8 +23,17 @@ const feedback = ref<{ testOutput: string; reloadOutput: string }>()
 const checkToken = ref('')
 const checking = ref(false)
 const reloading = ref(false)
-const sortByPort = (a: NginxBlock, b: NginxBlock) => a.listenPort - b.listenPort
-const sortByRoot = (a: NginxBlock, b: NginxBlock) => (a.rootPath || '').localeCompare(b.rootPath || '')
+const tokenExpiresAt = ref(0)
+const now = ref(Date.now())
+const timer = window.setInterval(() => now.value = Date.now(), 1000)
+const tokenCountdown = computed(() => {
+  const seconds = Math.max(0, Math.ceil((tokenExpiresAt.value - now.value) / 1000))
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+})
+const canReload = computed(() => !!checkToken.value && tokenExpiresAt.value > now.value)
+function preview(block: NginxBlock) {
+  window.open(`http://${props.server.ip}:${block.listenPort}`, '_blank', 'noopener,noreferrer')
+}
 
 async function load() {
   loading.value = true
@@ -53,6 +62,7 @@ async function saveTitle() {
       newTitle: newTitle.value,
     })
     ElMessage.success(t('nginx.titleUpdated'))
+    emit('activity', `${t('nginx.titleUpdated')}: ${newTitle.value}`)
     editingTitle.value = undefined
     await load()
   } catch (e) { ElMessage.error(messageOf(e)) }
@@ -62,6 +72,7 @@ async function saveRoot() {
   try {
     const { data } = await api.put(`/servers/${props.server.id}/nginx/root`, { file: editing.value.file, index: editing.value.index, oldRoot: editing.value.rootPath, newRoot: newRoot.value })
     ElMessage.success(t('nginx.updated'))
+    emit('activity', `${t('nginx.updated')}: ${newRoot.value}`, 'info')
     checkToken.value = ''
     editing.value = undefined
     await load()
@@ -94,7 +105,9 @@ async function checkConfig() {
     feedback.value = { testOutput: data.output, reloadOutput: '' }
     if (data.success) {
       checkToken.value = data.token
+      tokenExpiresAt.value = Date.now() + 5 * 60_000
       ElMessage.success(t('nginx.checkPassed'))
+      emit('activity', `${t('nginx.checkPassed')}: ${data.output || 'configuration is valid'}`)
     } else {
       ElMessage.error(t('nginx.checkFailed'))
     }
@@ -102,13 +115,14 @@ async function checkConfig() {
   finally { checking.value = false }
 }
 async function reloadConfig() {
-  if (!checkToken.value) return
+  if (!canReload.value) return
   reloading.value = true
   try {
     const { data } = await api.post(`/servers/${props.server.id}/nginx/reload`, { token: checkToken.value })
     feedback.value = { testOutput: feedback.value?.testOutput || '', reloadOutput: data.output || t('nginx.reloadComplete') }
     checkToken.value = ''
     ElMessage.success(t('nginx.reloadComplete'))
+    emit('activity', t('nginx.reloadComplete'))
     await load()
   } catch (error: any) {
     checkToken.value = ''
@@ -116,6 +130,7 @@ async function reloadConfig() {
   } finally { reloading.value = false }
 }
 onMounted(load)
+onUnmounted(() => window.clearInterval(timer))
 watch(() => props.adminValid, async valid => {
   if (!valid) {
     if (activeTab.value === 'files') activeTab.value = 'services'
@@ -129,31 +144,36 @@ watch(() => props.adminValid, async valid => {
 
 <template>
   <section>
-    <div class="page-title">
+    <div class="page-title editorial-title">
       <div><h1>{{ $t('nginx.title') }}</h1><p>{{ $t('nginx.subtitle', { ip: server.ip }) }}</p></div>
-      <div class="actions">
-        <el-button :loading="checking" @click="checkConfig">{{ $t('nginx.check') }}</el-button>
-        <el-button type="success" :disabled="!checkToken" :loading="reloading" @click="reloadConfig">{{ $t('nginx.reloadConfig') }}</el-button>
-        <el-button type="primary" @click="$emit('deploy')">{{ $t('nginx.newService') }}</el-button>
-      </div>
+      <el-button type="primary" @click="emit('deploy')">{{ $t('nginx.newService') }}</el-button>
     </div>
+    <section class="safety-check">
+      <div><h3>ⓘ {{ $t('nginx.safetyTitle') }}</h3><p>{{ $t('nginx.safetyDescription') }}</p></div>
+      <div class="safety-actions">
+        <el-button :loading="checking" @click="checkConfig">▷ {{ $t('nginx.checkStep') }}</el-button>
+        <el-button type="success" :disabled="!canReload" :loading="reloading" @click="reloadConfig">↻ {{ $t('nginx.reloadStep') }}</el-button>
+      </div>
+      <div v-if="feedback?.testOutput && canReload" class="safety-output">
+        <header><span>{{ $t('nginx.feedbackConsole') }}</span><strong>◷ {{ $t('nginx.tokenCountdown', { time: tokenCountdown }) }}</strong></header>
+        <pre>[{{ server.username }}@{{ server.ip }} ~]# nginx -t
+{{ feedback.testOutput }}</pre>
+      </div>
+    </section>
     <el-tabs v-model="activeTab" class="nginx-tabs">
       <el-tab-pane :label="$t('nginx.serviceList')" name="services">
-    <el-table :data="blocks" v-loading="loading" :empty-text="$t('nginx.empty')">
-      <el-table-column :label="$t('nginx.projectTitle')" min-width="180">
-        <template #default="{ row }">
-          <div v-if="row.htmlProject" class="project-title-cell">
-            <span>{{ row.projectTitle || $t('nginx.untitledProject') }}</span>
-            <el-button v-if="row.titlePath" text type="primary" @click="editTitle(row)">{{ $t('common.edit') }}</el-button>
-          </div>
-          <span v-else>—</span>
-        </template>
-      </el-table-column>
-      <el-table-column prop="listenPort" :label="$t('nginx.port')" width="120" sortable :sort-method="sortByPort" />
-      <el-table-column prop="rootPath" :label="$t('nginx.root')" sortable :sort-method="sortByRoot"><template #default="{ row }"><code>{{ row.rootPath || '—' }}</code></template></el-table-column>
-      <el-table-column :label="$t('nginx.proxy')" width="150"><template #default="{ row }"><el-tag :type="row.hasProxy ? 'success' : 'info'">{{ row.hasProxy ? $t('nginx.enabled') : $t('common.none') }}</el-tag></template></el-table-column>
-      <el-table-column :label="$t('common.actions')" width="230" align="right"><template #default="{ row }"><el-button text @click="code = row">{{ $t('nginx.config') }}</el-button><el-button type="primary" plain @click="edit(row)">{{ $t('nginx.editRoot') }}</el-button></template></el-table-column>
-    </el-table>
+    <div class="nginx-service-table" v-loading="loading">
+      <header><strong>{{ $t('nginx.listTitle', { count: blocks.length }) }}</strong><span>{{ $t('nginx.sortedByPort') }}</span></header>
+      <div class="nginx-columns"><span>{{ $t('nginx.projectTitle') }}</span><span>{{ $t('nginx.port') }}</span><span>{{ $t('nginx.root') }}</span><span>{{ $t('nginx.proxy') }}</span><span>{{ $t('common.actions') }}</span></div>
+      <article v-for="row in [...blocks].sort((a,b) => a.listenPort-b.listenPort)" :key="`${row.file}-${row.index}`">
+        <div class="nginx-title-cell"><strong :class="{ muted: row.htmlProject && !row.projectTitle }">{{ row.htmlProject ? (row.projectTitle || $t('nginx.untitledProject')) : $t('nginx.genericService') }}</strong><button v-if="row.titlePath" @click="editTitle(row)">✎</button></div>
+        <code>:{{ row.listenPort }}</code>
+        <div class="nginx-root-cell"><code>{{ row.rootPath || '—' }}</code><button @click="edit(row)">✎</button></div>
+        <span :class="{ 'proxy-enabled': row.hasProxy }">{{ row.hasProxy ? $t('nginx.proxyConfigured') : $t('nginx.directStatic') }}</span>
+        <div class="nginx-row-actions"><el-button @click="code = row">&lt;&gt; {{ $t('nginx.config') }}</el-button><el-button type="primary" @click="preview(row)">{{ $t('nginx.preview') }} ↗</el-button></div>
+      </article>
+      <div v-if="!blocks.length && !loading" class="empty-state">{{ $t('nginx.empty') }}</div>
+    </div>
       </el-tab-pane>
       <el-tab-pane v-if="adminValid" :label="$t('nginx.sourceFiles')" name="files">
         <div class="source-browser" v-loading="loading">
@@ -184,10 +204,6 @@ watch(() => props.adminValid, async valid => {
         <small class="muted">{{ editingTitle?.titlePath }}</small>
       </el-form>
       <template #footer><el-button @click="editingTitle = undefined">{{ $t('common.cancel') }}</el-button><el-button type="primary" @click="saveTitle">{{ $t('common.save') }}</el-button></template>
-    </el-dialog>
-    <el-dialog :model-value="!!feedback" :title="$t('nginx.validationResult')" width="680px" @close="feedback = undefined">
-      <h4>nginx -t</h4><pre class="command-output">{{ feedback?.testOutput || '—' }}</pre>
-      <h4>nginx -s reload</h4><pre class="command-output">{{ feedback?.reloadOutput || $t('nginx.reloadBlocked') }}</pre>
     </el-dialog>
   </section>
 </template>

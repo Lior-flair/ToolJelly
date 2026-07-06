@@ -126,8 +126,10 @@ func (a *API) deploy(c *gin.Context) {
 	failStream := func(stage string, err error) {
 		emit(stage, "error", err.Error())
 	}
+	emit("prepare", "running", fmt.Sprintf("Deployment target verified: %s:%d -> %s", mode, port, root))
 
 	if staged != nil {
+		emit("prepare", "running", fmt.Sprintf("Staged upload session contains %d source files", len(staged.Files)))
 		artifacts, buildErr := prepareLocalArtifacts(staged, emit)
 		if buildErr != nil {
 			failStream("build", buildErr)
@@ -139,6 +141,7 @@ func (a *API) deploy(c *gin.Context) {
 		failStream("publish", fmt.Errorf("could not create deployment root %s: %v: %s", root, err, output))
 		return
 	}
+	emit("prepare", "done", fmt.Sprintf("Remote target and temporary workspace are ready: %s", workspace))
 	if _, err := a.SSH.Run(id, "mkdir -p "+shellQuote(workspace)); err != nil {
 		failStream("remote_upload", err)
 		return

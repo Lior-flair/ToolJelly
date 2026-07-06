@@ -12,6 +12,7 @@ import (
 )
 
 type serverInput struct {
+	Name     string `json:"name"`
 	IP       string `json:"ip" binding:"required"`
 	Port     int    `json:"port" binding:"required,min=1,max=65535"`
 	Username string `json:"username" binding:"required"`
@@ -42,7 +43,7 @@ func (a *API) createServer(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "could not protect password")
 		return
 	}
-	server := model.Server{IP: input.IP, Port: input.Port, Username: input.Username, EncryptedPassword: encrypted}
+	server := model.Server{Name: input.Name, IP: input.IP, Port: input.Port, Username: input.Username, EncryptedPassword: encrypted}
 	if err := a.DB.Create(&server).Error; err != nil {
 		fail(c, http.StatusConflict, "server endpoint already exists")
 		return

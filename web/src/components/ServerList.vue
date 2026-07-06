@@ -5,12 +5,12 @@ import { api, messageOf } from '../api'
 import type { Server } from '../types'
 import { useI18n } from 'vue-i18n'
 
-const emit = defineEmits<{ select: [server: Server] }>()
+const emit = defineEmits<{ select: [server: Server]; activity: [text: string, tone?: 'ok' | 'error' | 'info'] }>()
 const { t } = useI18n()
 const servers = ref<Server[]>([])
 const loading = ref(false)
 const dialog = ref(false)
-const form = reactive({ ip: '', port: 22, username: 'root', password: '' })
+const form = reactive({ name: '', ip: '', port: 22, username: 'root', password: '' })
 
 async function load() {
   loading.value = true
@@ -19,9 +19,11 @@ async function load() {
 }
 async function add() {
   try {
+    const label = form.name || form.ip
     await api.post('/servers', form)
     dialog.value = false
-    Object.assign(form, { ip: '', port: 22, username: 'root', password: '' })
+    Object.assign(form, { name: '', ip: '', port: 22, username: 'root', password: '' })
+    emit('activity', `${t('server.saved')}: ${label}`)
     ElMessage.success(t('server.saved'))
     await load()
   } catch (e) { ElMessage.error(messageOf(e)) }
@@ -55,7 +57,7 @@ onMounted(load)
 
 <template>
   <section>
-    <div class="page-title">
+    <div class="page-title editorial-title">
       <div><h1>{{ $t('server.title') }}</h1><p>{{ $t('server.subtitle') }}</p></div>
       <div class="actions">
         <el-upload :show-file-list="false" accept=".xlsx" :http-request="importExcel"><el-button>{{ $t('server.import') }}</el-button></el-upload>
@@ -63,19 +65,22 @@ onMounted(load)
         <el-button type="primary" @click="dialog = true">{{ $t('server.add') }}</el-button>
       </div>
     </div>
-    <el-table :data="servers" v-loading="loading" :empty-text="$t('server.empty')">
-      <el-table-column prop="ip" :label="$t('server.ip')" />
-      <el-table-column prop="port" :label="$t('server.port')" width="120" />
-      <el-table-column prop="username" :label="$t('server.user')" />
-      <el-table-column :label="$t('common.actions')" width="240" align="right">
-        <template #default="{ row }">
-          <el-button type="primary" plain @click="connect(row)">{{ $t('server.connect') }}</el-button>
-          <el-button type="danger" text @click="remove(row)">{{ $t('common.remove') }}</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+    <div class="server-grid" v-loading="loading">
+      <article v-for="server in servers" :key="server.id" class="server-card">
+        <header><div><span class="status-dot"></span><small>{{ $t('server.ready') }}</small></div><span>#{{ String(server.id).padStart(3, '0') }}</span></header>
+        <div class="server-card-body">
+          <h2>{{ server.name || server.ip }}</h2>
+          <code>{{ server.ip }}:{{ server.port }}</code>
+          <dl><div><dt>{{ $t('server.user') }}</dt><dd>{{ server.username }}</dd></div><div><dt>{{ $t('server.created') }}</dt><dd>{{ new Date(server.createdAt).toLocaleDateString() }}</dd></div></dl>
+        </div>
+        <footer><el-button type="primary" @click="connect(server)">{{ $t('server.connect') }}</el-button><el-button type="danger" text @click="remove(server)">{{ $t('common.remove') }}</el-button></footer>
+      </article>
+      <button class="server-add-card" @click="dialog = true"><span>＋</span><strong>{{ $t('server.add') }}</strong><small>{{ $t('server.addHint') }}</small></button>
+      <div v-if="!servers.length && !loading" class="empty-state">{{ $t('server.empty') }}</div>
+    </div>
     <el-dialog v-model="dialog" :title="$t('server.add')" width="440px">
       <el-form label-position="top" @submit.prevent="add">
+        <el-form-item :label="$t('server.name')"><el-input v-model="form.name" placeholder="PROD-MAIN" /></el-form-item>
         <el-form-item :label="$t('server.ip')"><el-input v-model="form.ip" placeholder="192.168.1.10" /></el-form-item>
         <div class="form-row">
           <el-form-item :label="$t('server.port')"><el-input-number v-model="form.port" :min="1" :max="65535" /></el-form-item>
