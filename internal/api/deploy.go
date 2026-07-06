@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -86,10 +87,6 @@ func (a *API) deploy(c *gin.Context) {
 			return
 		}
 	}
-	if output, err := a.SSH.Run(id, "mkdir -p -- "+shellQuote(root)); err != nil {
-		fail(c, http.StatusBadGateway, fmt.Sprintf("could not create deployment root %s: %v: %s", root, err, output))
-		return
-	}
 	form, err := c.MultipartForm()
 	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid deployment form")
@@ -103,18 +100,13 @@ func (a *API) deploy(c *gin.Context) {
 			fail(c, http.StatusBadRequest, err.Error())
 			return
 		}
-		defer os.RemoveAll(staged.Directory)
+		defer cleanupUploadDirectory(staged.Directory)
 	}
 	if len(form.File["files"]) == 0 && (staged == nil || len(staged.Files) == 0) {
 		fail(c, http.StatusBadRequest, "at least one artifact is required")
 		return
 	}
 	workspace := fmt.Sprintf("/tmp/zero-devops-%d-%d", id, time.Now().UnixNano())
-	if _, err := a.SSH.Run(id, "mkdir -p "+shellQuote(workspace)); err != nil {
-		fail(c, http.StatusBadGateway, err.Error())
-		return
-	}
-	defer a.SSH.Run(id, "rm -rf -- "+shellQuote(workspace))
 	c.Header("Content-Type", "application/x-ndjson; charset=utf-8")
 	c.Header("Cache-Control", "no-cache")
 	c.Status(http.StatusOK)
@@ -135,8 +127,25 @@ func (a *API) deploy(c *gin.Context) {
 		emit(stage, "error", err.Error())
 	}
 
+	if staged != nil {
+		artifacts, buildErr := prepareLocalArtifacts(staged, emit)
+		if buildErr != nil {
+			failStream("build", buildErr)
+			return
+		}
+		staged.Files = artifacts
+	}
+	if output, err := a.SSH.Run(id, "mkdir -p -- "+shellQuote(root)); err != nil {
+		failStream("publish", fmt.Errorf("could not create deployment root %s: %v: %s", root, err, output))
+		return
+	}
+	if _, err := a.SSH.Run(id, "mkdir -p "+shellQuote(workspace)); err != nil {
+		failStream("remote_upload", err)
+		return
+	}
+	defer a.SSH.Run(id, "rm -rf -- "+shellQuote(workspace))
+
 	paths := form.Value["paths"]
-	var archiveRemote string
 	emit("remote_upload", "running", "Transferring artifacts to the remote workspace")
 	transferred := 0
 	if staged != nil {
@@ -179,6 +188,11 @@ func (a *API) deploy(c *gin.Context) {
 				failStream("remote_upload", pathErr)
 				return
 			}
+			if strings.EqualFold(path.Ext(relative), ".zip") {
+				source.Close()
+				failStream("unzip", errors.New("ZIP packages must use the local staged-upload workflow"))
+				return
+			}
 			remoteFile := path.Join(workspace, relative)
 			total := header.Size
 			lastUpdate := time.Time{}
@@ -194,70 +208,15 @@ func (a *API) deploy(c *gin.Context) {
 				return
 			}
 			emitRemoteProgress(relative, total, total)
-			if archiveRemote == "" && strings.EqualFold(path.Ext(relative), ".zip") {
-				archiveRemote = remoteFile
-			}
 			transferred++
 		}
 	}
 	emit("remote_upload", "done", fmt.Sprintf("Transferred %d files", transferred))
 
-	outputMarker := path.Join(workspace, ".zero-output")
-	if archiveRemote != "" {
-		emit("unzip", "running", "Unzipping package on the remote server")
-		unzipCommand := `set -eu
-command -v unzip >/dev/null 2>&1 || { echo "Remote build prerequisite missing: unzip" >&2; exit 20; }
-mkdir -p ` + shellQuote(path.Join(workspace, "source")) + `
-unzip -q -o ` + shellQuote(archiveRemote) + ` -d ` + shellQuote(path.Join(workspace, "source"))
-		if output, err := a.SSH.Run(id, unzipCommand); err != nil {
-			failStream("unzip", fmt.Errorf("remote unzip failed: %v: %s", err, output))
-			return
-		}
-		emit("unzip", "done", "Package unzipped")
-
-		emit("build", "running", "Installing dependencies and running the production build")
-		build := `set -eu
-HOME=${HOME:-$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f6)}
-export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
-if [ -s "$HOME/.nvm/nvm.sh" ]; then
-  export NVM_DIR="$HOME/.nvm"
-  . "$NVM_DIR/nvm.sh"
-  nvm use default >/dev/null 2>&1 || nvm use --lts >/dev/null 2>&1 || true
-fi
-cd ` + shellQuote(path.Join(workspace, "source")) + `
-pkg=$(find . -name package.json -not -path '*/node_modules/*' -print -quit)
-if [ -n "$pkg" ]; then
-  cd "$(dirname "$pkg")"
-  command -v node >/dev/null 2>&1 || { echo "Remote build prerequisite missing: node. Install Node.js system-wide or under ~/.nvm." >&2; exit 21; }
-  command -v npm >/dev/null 2>&1 || { echo "Remote build prerequisite missing: npm. Non-interactive SSH PATH=$PATH" >&2; exit 22; }
-  echo "Using node $(node --version), npm $(npm --version)"
-  if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
-  npm run build
-  out=
-  for candidate in dist build out .output/public; do [ -d "$candidate" ] && out=$candidate && break; done
-  [ -n "$out" ] || { echo "Build completed but no output directory was found (checked dist, build, out, .output/public)." >&2; exit 23; }
-  printf %s "$PWD/$out" > ` + shellQuote(outputMarker) + `
-else
-  printf %s "$PWD" > ` + shellQuote(outputMarker) + `
-fi`
-		if output, err := a.SSH.Run(id, build); err != nil {
-			failStream("build", fmt.Errorf("build failed: %v: %s", err, output))
-			return
-		}
-		emit("build", "done", "Dependencies installed and build completed")
-	} else {
-		if _, err := a.SSH.Run(id, "printf %s "+shellQuote(workspace)+" > "+shellQuote(outputMarker)); err != nil {
-			failStream("remote_upload", fmt.Errorf("could not prepare uploaded folder: %w", err))
-			return
-		}
-	}
-
 	emit("publish", "running", "Publishing final artifacts to the Nginx root")
 	publish := `set -eu
-out=$(cat ` + shellQuote(outputMarker) + `)
-[ -d "$out" ] || { echo "Build output does not exist: $out" >&2; exit 24; }
 find ` + shellQuote(root) + ` -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-cp -a "$out"/. ` + shellQuote(root) + `/`
+cp -a ` + shellQuote(workspace) + `/. ` + shellQuote(root) + `/`
 	if output, err := a.SSH.Run(id, publish); err != nil {
 		failStream("publish", fmt.Errorf("final artifact publication failed: %v: %s", err, output))
 		return

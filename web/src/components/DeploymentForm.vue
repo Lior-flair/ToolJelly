@@ -63,7 +63,7 @@ async function submit() {
     fileProgress.value = selectedFiles.map(file => ({ path: artifactPath(file), size: file.size, percent: 0, remotePercent: 0, status: 'wait' }))
     remotePercent.value = 0
 
-    if (folderFiles.value.length) {
+    {
       const { data } = await api.post(`/servers/${props.server.id}/deploy/uploads`)
       const uploadId = data.uploadId as string
       const totalBytes = Math.max(1, selectedFiles.reduce((sum, file) => sum + file.size, 0))
@@ -93,11 +93,6 @@ async function submit() {
       uploadPercent.value = 100
       stageStatus.upload = 'success'
       body.append('uploadId', uploadId)
-    } else {
-      selectedFiles.forEach(file => {
-        body.append('files', file)
-        body.append('paths', file.name)
-      })
     }
     let consumed = 0
     let streamError = ''
@@ -128,11 +123,6 @@ async function submit() {
       timeout: 30 * 60_000,
       responseType: 'text',
       transformResponse: [(value) => value],
-      onUploadProgress: event => {
-        if (folderFiles.value.length) return
-        uploadPercent.value = event.total ? Math.round(event.loaded * 100 / event.total) : 0
-        if (uploadPercent.value >= 100) stageStatus.upload = 'success'
-      },
       onDownloadProgress: event => {
         const xhr = event.event?.currentTarget as XMLHttpRequest | undefined
         if (xhr?.responseText) consume(xhr.responseText)

@@ -3,34 +3,63 @@ $root = Split-Path -Parent $PSScriptRoot
 $web = Join-Path $root "web"
 $embedded = Join-Path $root "internal\frontend\dist"
 $output = Join-Path $root "bin\zero-devops-shell.exe"
+$nodeVersion = "v22.20.0"
+$nodeArchiveName = "node-$nodeVersion-win-x64.zip"
+$nodeRuntime = Join-Path $root "internal\api\runtime\node-win-x64.zip"
+
+function Invoke-Checked {
+    param(
+        [Parameter(Mandatory = $true)][scriptblock]$Command,
+        [Parameter(Mandatory = $true)][string]$Description
+    )
+    & $Command
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Description failed with exit code $LASTEXITCODE."
+    }
+}
+
+if (-not (Test-Path $nodeRuntime)) {
+    $nodeBaseUrl = "https://nodejs.org/dist/$nodeVersion"
+    $downloadedArchive = Join-Path $env:TEMP $nodeArchiveName
+    $checksums = Join-Path $env:TEMP "zero-devops-node-SHASUMS256.txt"
+    Write-Host "Downloading official portable Node.js $nodeVersion..."
+    Invoke-WebRequest -UseBasicParsing "$nodeBaseUrl/$nodeArchiveName" -OutFile $downloadedArchive
+    Invoke-WebRequest -UseBasicParsing "$nodeBaseUrl/SHASUMS256.txt" -OutFile $checksums
+    $checksumLine = Get-Content $checksums | Where-Object { $_ -match "\s+$([Regex]::Escape($nodeArchiveName))$" } | Select-Object -First 1
+    if (-not $checksumLine) {
+        throw "Could not find $nodeArchiveName in the official Node.js checksum manifest."
+    }
+    $expectedHash = ($checksumLine -split "\s+")[0].ToLowerInvariant()
+    $actualHash = (Get-FileHash -Algorithm SHA256 $downloadedArchive).Hash.ToLowerInvariant()
+    if ($actualHash -ne $expectedHash) {
+        throw "Portable Node.js checksum verification failed."
+    }
+    Copy-Item -LiteralPath $downloadedArchive -Destination $nodeRuntime
+    Remove-Item -LiteralPath $downloadedArchive, $checksums -Force
+}
 
 Push-Location $web
 try {
-    if (Test-Path "package-lock.json") {
-        npm ci
-    } else {
-        npm install
+    if (-not (Test-Path "node_modules\.bin\vue-tsc.cmd")) {
+        if (Test-Path "package-lock.json") {
+            Invoke-Checked { npm ci } "npm ci"
+        } else {
+            Invoke-Checked { npm install } "npm install"
+        }
     }
-    npm run build
+    Invoke-Checked { npm run build } "Vue production build"
 } finally {
     Pop-Location
 }
 
-$resolvedRoot = (Resolve-Path $root).Path
-if (Test-Path $embedded) {
-    $resolvedEmbedded = (Resolve-Path $embedded).Path
-    if (-not $resolvedEmbedded.StartsWith($resolvedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "Refusing to replace embedded assets outside the workspace."
-    }
-    Remove-Item -LiteralPath $resolvedEmbedded -Recurse -Force
-}
-Copy-Item -LiteralPath (Join-Path $web "dist") -Destination $embedded -Recurse
+New-Item -ItemType Directory -Force -Path $embedded | Out-Null
+Copy-Item -Path (Join-Path $web "dist\*") -Destination $embedded -Recurse -Force
 
 Push-Location $root
 try {
-    go test ./...
+    Invoke-Checked { go test ./... } "Go tests"
     New-Item -ItemType Directory -Force -Path (Join-Path $root "bin") | Out-Null
-    go build -trimpath -ldflags="-s -w -H=windowsgui" -o $output ./cmd/server
+    Invoke-Checked { go build -trimpath -ldflags="-s -w -H=windowsgui" -o $output ./cmd/server } "Windows executable build"
 } finally {
     Pop-Location
 }

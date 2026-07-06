@@ -67,20 +67,21 @@ chmod +x scripts/build.sh
 
 ## 远程主机要求
 
-SSH 账户需要具备 SFTP 访问权限，并有权读取 Nginx 文件、写入 `/etc/nginx/conf.d` 和部署根目录，以及重新加载 Nginx。部署支持 ZIP、单个静态文件或完整本地文件夹，并安全保留相对目录结构。文件夹使用分阶段上传会话，因此每个嵌套文件都能显示精确到字节的内联进度；“仅上传子文件/文件夹”选项用于控制是否移除或保留所选的顶层文件夹。ZIP 构建还需要安装 `unzip`、Node.js 和 npm。远程构建器支持系统 Node.js 和 `~/.nvm`；存在 `package-lock.json` 时会使用 `npm ci`，并识别 `dist`、`build`、`out` 和 `.output/public` 输出目录。界面还会实时显示远程上传、解压、构建和发布阶段。生产环境中应使用通过 `sudo` 规则严格限制权限的部署账户，而不是使用不受限制的 root 权限。
+SSH 账户需要具备 SFTP 访问权限，并有权读取 Nginx 文件、写入 `/etc/nginx/conf.d` 和部署根目录，以及重新加载 Nginx。远程主机**不需要** Node.js、npm、NVM、unzip 或其他构建软件。ZIP 解压和 npm 构建只在 Windows 本机隔离的任务临时目录中执行。软件会优先使用有效的本机 Node.js/npm；如果不存在，则把 `.exe` 内置的便携 Node.js 解压到同一个任务目录。npm 缓存、prefix、TEMP、源码、运行时和输出都位于任务目录，部署结束后一起删除。
 
 ### ZIP 上传与部署流程
 
-1. 界面首先校验所选服务或端口以及目标根目录。上传文件夹时，文件会先进入应用服务本地的临时上传会话；普通 ZIP 文件则随部署请求以 multipart 表单发送。
-2. API 在远程服务器创建唯一的临时工作目录：`/tmp/zero-devops-<服务器ID>-<Unix纳秒时间戳>`。
-3. 每个构建产物的路径都会先进行规范化，拒绝绝对路径和包含 `..` 的目录穿越路径，然后通过 SFTP 按安全的相对路径传输到该工作目录。遇到的第一个 `.zip` 文件会被选作构建归档包。
-4. 系统执行 `unzip -q -o`，将归档包解压至 `<工作目录>/source`。
-5. 构建器在 `source` 下查找不位于 `node_modules` 中的第一个 `package.json`。如果找到，则加载系统 Node/npm 或 SSH 用户的 `~/.nvm`；存在 `package-lock.json` 时执行 `npm ci`，否则执行 `npm install`，随后运行 `npm run build`。构建完成后，按 `dist`、`build`、`out`、`.output/public` 的顺序选择第一个存在的输出目录。如果没有找到 `package.json`，则直接将解压后的 `source` 目录作为输出。
-6. 发布阶段会使用顶层 `find ... -exec rm -rf` 清空所选 Nginx 根目录，再通过 `cp -a` 将最终输出目录中的内容复制到该根目录。
-7. 在**新建服务**模式下，API 会写入 `/etc/nginx/conf.d/zero-devops-<端口>.conf`，执行 `nginx -t`，并重新加载 Nginx。在**替换构建产物**模式下，不会修改 Nginx 配置。
-8. 无论操作成功还是失败，请求结束时都会删除远程临时工作目录。
+1. 所有选中文件（包括 ZIP）先上传到唯一的本机 `%TEMP%\zero-devops-upload-*` 任务目录，并显示字节级进度。
+2. 校验 ZIP 路径穿越、文件数量和解压总大小后，将其解压到 `<任务目录>/local-source`。
+3. 构建器查找不在 `node_modules` 中的第一个 `package.json`。没有找到时，将 ZIP 视为已经构建好的静态内容。
+4. 找到 `package.json` 时，先验证本机系统 `node` 和 npm；不可用时，把软件内置的官方便携 Node.js 解压到 `<任务目录>/runtime/node`。不会运行安装器，也不会修改系统 PATH 或注册表。
+5. npm 使用任务目录内的 cache、prefix、TEMP 和 TMP。存在 lock 文件时运行 `npm ci`，否则运行 `npm install`，随后执行 `npm run build`。
+6. 按 `dist`、`build`、`out`、`.output/public` 顺序选择第一个输出目录。只有其中的最终文件会传到远程服务器。
+7. 最终文件通过 SFTP 上传到 `/tmp/zero-devops-<服务器ID>-<Unix纳秒时间戳>`，再发布到已验证的 Nginx root。远程临时目录不会包含源码 ZIP、Node.js、npm、NVM、`node_modules` 或项目源码。
+8. **新建服务**模式会写入 Nginx 配置、检查并重新加载；**替换构建产物**模式不会检查、重新加载、重启或修改 Nginx。
+9. 请求结束时会删除本机任务目录和远程最终产物暂存目录。
 
-**替换构建产物**的最终上传目标，正是所选 Nginx `server` 块中当前生效的 `root` 指令路径，例如 `/var/www/app`。在替换模式下，后端不会信任界面提交的根目录字段，而是重新扫描 Nginx，并根据提交的配置文件路径和配置块索引再次解析实际根目录。`/tmp/zero-devops-*` 仅用于临时传输和构建，并不是最终发布目录。
+**替换构建产物**的最终目标就是所选 Nginx `server` 块当前生效的 `root`，例如 `/var/www/app`。后端不会信任界面提交的 root，而会根据所选配置文件和块索引重新扫描解析。`/tmp/zero-devops-*` 仅暂存最终静态文件，随后删除。
 
 Windows 桌面应用会直接连接其内嵌的本地服务，因此不存在反向代理缓冲。如果主动将 HTTP 应用部署在 Nginx 反向代理后，应针对部署接口关闭请求与响应缓冲，确保上传及 SFTP 流式进度保持实时：
 

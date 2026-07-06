@@ -124,8 +124,19 @@ func (a *API) takeUpload(serverID uint, uploadID string) (*uploadSession, error)
 func (a *API) removeExpiredUploadsLocked() {
 	for id, session := range a.uploads {
 		if time.Since(session.CreatedAt) > time.Hour {
-			_ = os.RemoveAll(session.Directory)
+			cleanupUploadDirectory(session.Directory)
 			delete(a.uploads, id)
 		}
+	}
+}
+
+func cleanupUploadDirectory(directory string) {
+	for attempt := 0; attempt < 6; attempt++ {
+		if err := os.RemoveAll(directory); err == nil {
+			if _, statErr := os.Stat(directory); os.IsNotExist(statErr) {
+				return
+			}
+		}
+		time.Sleep(time.Duration(attempt+1) * 150 * time.Millisecond)
 	}
 }

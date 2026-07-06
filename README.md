@@ -67,20 +67,21 @@ On Windows, double-click `bin/zero-devops-shell.exe`; its dedicated application 
 
 ## Remote host requirements
 
-The SSH account needs SFTP access and permission to read Nginx files, write `/etc/nginx/conf.d` and deployment roots, and reload Nginx. Deployments accept ZIP files, individual static files, or complete local folders while preserving safe relative paths. Folder files use a staged upload session so every nested item has byte-accurate inline progress; the “Sub-files/Folders Only” option controls whether the selected top-level folder is stripped or preserved. ZIP builds also require `unzip`, Node.js, and npm. The remote builder supports system Node.js and `~/.nvm`, uses `npm ci` when `package-lock.json` exists, and recognizes `dist`, `build`, `out`, and `.output/public` output directories. The UI also streams remote upload, unzip, build, and publication stages. In production, use a tightly scoped deployment account with `sudo` rules rather than unrestricted root access.
+The SSH account needs SFTP access and permission to read Nginx files, write `/etc/nginx/conf.d` and deployment roots, and reload Nginx. The remote host does **not** need Node.js, npm, NVM, unzip, or any build software. ZIP extraction and npm builds run only in an isolated Windows temporary task directory. The application uses a valid local system Node.js/npm first; otherwise it extracts the portable Node.js runtime bundled in the executable into that same task directory. npm cache, prefix, TEMP, source, runtime, and output all remain under the task directory and are removed together after deployment.
 
 ### ZIP upload and deployment workflow
 
-1. The UI validates the selected service/port and destination root. Folder uploads are first staged in a server-local temporary upload session; an ordinary ZIP is sent in the deployment multipart request.
-2. The API creates a unique remote workspace at `/tmp/zero-devops-<server-id>-<unix-nanoseconds>`.
-3. Every artifact is path-normalized to reject absolute paths and `..` traversal, then transferred by SFTP into that workspace with its safe relative path. The first `.zip` file is selected as the build archive.
-4. The archive is extracted with `unzip -q -o` into `<workspace>/source`.
-5. Under `source`, the builder finds the first `package.json` outside `node_modules`. If found, it loads system Node/npm or the SSH user's `~/.nvm`, runs `npm ci` when `package-lock.json` exists (otherwise `npm install`), then runs `npm run build`. It selects the first existing output directory in this order: `dist`, `build`, `out`, `.output/public`. If there is no `package.json`, the extracted `source` directory itself is the output.
-6. Publication empties the selected Nginx root with a top-level `find ... -exec rm -rf` and copies the chosen output directory's contents into that root with `cp -a`.
-7. In **New service** mode, the API writes `/etc/nginx/conf.d/zero-devops-<port>.conf`, runs `nginx -t`, and reloads Nginx. In **Replace Build Artifacts** mode, it does not alter Nginx configuration.
-8. Whether the operation succeeds or fails, the remote workspace is removed when the request finishes.
+1. Every selected file, including a ZIP, is uploaded into a unique local `%TEMP%\zero-devops-upload-*` task directory with byte-level progress.
+2. ZIP entries are validated against path traversal, file-count, and extracted-size limits, then extracted under `<task>/local-source`.
+3. The builder finds the first `package.json` outside `node_modules`. Without one, the ZIP is treated as pre-built static content.
+4. With `package.json`, the application first validates local system `node` and npm. If unavailable, it extracts its bundled official portable Node.js runtime under `<task>/runtime/node`; it never runs an installer or changes system PATH or the registry.
+5. npm receives task-local cache, prefix, TEMP, and TMP paths. It runs `npm ci` when a lockfile exists (otherwise `npm install`), then `npm run build`.
+6. The first existing output directory in `dist`, `build`, `out`, `.output/public` is selected. Only files from this final output are transferred to the remote server.
+7. Final files are SFTP-uploaded to `/tmp/zero-devops-<server-id>-<unix-nanoseconds>`, then published into the verified Nginx root. The remote temporary directory never contains source ZIPs, Node.js, npm, NVM, `node_modules`, or project source.
+8. In **New service** mode, the API writes the Nginx configuration, checks it, and reloads. In **Replace Build Artifacts** mode, it performs no Nginx check, reload, restart, or configuration update.
+9. The local task directory and remote final-artifact staging directory are removed when the request ends.
 
-The final destination for **Replace Build Artifacts** is exactly the active `root` directive of the selected Nginx server block (for example, `/var/www/app`). The user-supplied root field is not trusted in replace mode: the backend rescans Nginx and resolves the root again from the submitted configuration file and block index. The `/tmp/zero-devops-*` directory is only a transient transfer/build workspace.
+The final destination for **Replace Build Artifacts** is exactly the active `root` directive of the selected Nginx server block (for example, `/var/www/app`). The user-supplied root field is not trusted: the backend rescans Nginx and resolves it from the selected source file and block index. `/tmp/zero-devops-*` contains only final static files during transfer and is deleted afterward.
 
 The Windows desktop application connects directly to its embedded localhost server, so no reverse proxy buffers uploads. If the HTTP application is deliberately exposed behind Nginx, disable request and response buffering for deployment routes so upload and streamed SFTP progress remain live:
 

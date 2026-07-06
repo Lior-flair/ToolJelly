@@ -1,0 +1,306 @@
+package api
+
+import (
+	"archive/zip"
+	"embed"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+)
+
+const (
+	maxZIPFiles       = 100000
+	maxZIPExtractSize = int64(4 << 30)
+)
+
+//go:embed runtime/*
+var embeddedRuntime embed.FS
+
+type localBuildReporter func(stage, status, message string)
+
+type nodeRuntime struct {
+	nodePath string
+	npmPath  string
+	portable bool
+}
+
+func prepareLocalArtifacts(session *uploadSession, report localBuildReporter) ([]stagedArtifact, error) {
+	var archive stagedArtifact
+	for _, artifact := range session.Files {
+		if strings.EqualFold(filepath.Ext(artifact.RelativePath), ".zip") {
+			archive = artifact
+			break
+		}
+	}
+	if archive.LocalPath == "" {
+		return session.Files, nil
+	}
+
+	sourceDir := filepath.Join(session.Directory, "local-source")
+	report("unzip", "running", "Extracting ZIP in the local temporary workspace")
+	if err := extractZIPSecurely(archive.LocalPath, sourceDir); err != nil {
+		return nil, fmt.Errorf("local ZIP extraction failed: %w", err)
+	}
+	report("unzip", "done", "ZIP extracted locally")
+
+	projectDir, packageJSON, err := findProjectRoot(sourceDir)
+	if err != nil {
+		return nil, err
+	}
+	outputDir := projectDir
+	if packageJSON != "" {
+		report("build", "running", "Detecting local Node.js runtime")
+		node, err := prepareNodeRuntime(session.Directory)
+		if err != nil {
+			return nil, err
+		}
+		origin := "system Node.js"
+		if node.portable {
+			origin = "temporary portable Node.js"
+		}
+		version, _ := runCommand(projectDir, isolatedBuildEnvironment(session.Directory, nil), node.nodePath, "--version")
+		report("build", "running", fmt.Sprintf("Using %s %s", origin, strings.TrimSpace(version)))
+
+		env := isolatedBuildEnvironment(session.Directory, node)
+		installArgs := []string{"install", "--no-audit", "--no-fund"}
+		if _, err := os.Stat(filepath.Join(projectDir, "package-lock.json")); err == nil {
+			installArgs[0] = "ci"
+		}
+		if output, err := runNPM(projectDir, env, node, installArgs...); err != nil {
+			return nil, fmt.Errorf("local npm dependency installation failed: %w\n%s", err, output)
+		}
+		if output, err := runNPM(projectDir, env, node, "run", "build"); err != nil {
+			return nil, fmt.Errorf("local npm build failed: %w\n%s", err, output)
+		}
+		outputDir, err = detectBuildOutput(projectDir)
+		if err != nil {
+			return nil, err
+		}
+		report("build", "done", "Local npm build completed")
+	} else {
+		report("build", "done", "No package.json found; ZIP is treated as pre-built static artifacts")
+	}
+	return collectLocalArtifacts(outputDir)
+}
+
+func prepareNodeRuntime(taskDir string) (*nodeRuntime, error) {
+	if node, err := exec.LookPath("node"); err == nil {
+		npmCLI := filepath.Join(filepath.Dir(node), "node_modules", "npm", "bin", "npm-cli.js")
+		if _, npmErr := os.Stat(npmCLI); npmErr == nil {
+			if _, versionErr := runCommand(taskDir, isolatedBuildEnvironment(taskDir, nil), node, "--version"); versionErr == nil {
+				return &nodeRuntime{nodePath: node, npmPath: npmCLI}, nil
+			}
+		}
+	}
+	if runtime.GOOS != "windows" {
+		return nil, errors.New("Node.js and npm were not found locally, and the embedded portable runtime is Windows-only")
+	}
+	runtimeZIP, err := embeddedRuntime.ReadFile("runtime/node-win-x64.zip")
+	if err != nil {
+		return nil, errors.New("Node.js and npm were not found locally, and the portable Node.js runtime was not packaged into this executable")
+	}
+	zipPath := filepath.Join(taskDir, "portable-node.zip")
+	if err := os.WriteFile(zipPath, runtimeZIP, 0600); err != nil {
+		return nil, fmt.Errorf("release portable Node.js: %w", err)
+	}
+	runtimeDir := filepath.Join(taskDir, "runtime", "node")
+	if err := extractZIPSecurely(zipPath, runtimeDir); err != nil {
+		return nil, fmt.Errorf("extract portable Node.js: %w", err)
+	}
+	_ = os.Remove(zipPath)
+	var nodePath, npmPath string
+	_ = filepath.WalkDir(runtimeDir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil || entry.IsDir() {
+			return nil
+		}
+		switch strings.ToLower(entry.Name()) {
+		case "node.exe":
+			if nodePath == "" {
+				nodePath = path
+			}
+		case "npm-cli.js":
+			if npmPath == "" {
+				npmPath = path
+			}
+		}
+		return nil
+	})
+	if nodePath == "" || npmPath == "" {
+		return nil, errors.New("portable Node.js package is incomplete")
+	}
+	return &nodeRuntime{nodePath: nodePath, npmPath: npmPath, portable: true}, nil
+}
+
+func isolatedBuildEnvironment(taskDir string, node *nodeRuntime) []string {
+	cache := filepath.Join(taskDir, "npm-cache")
+	prefix := filepath.Join(taskDir, "npm-prefix")
+	temp := filepath.Join(taskDir, "process-temp")
+	_ = os.MkdirAll(cache, 0700)
+	_ = os.MkdirAll(prefix, 0700)
+	_ = os.MkdirAll(temp, 0700)
+	env := append([]string{}, os.Environ()...)
+	env = append(env,
+		"npm_config_cache="+cache,
+		"npm_config_prefix="+prefix,
+		"TEMP="+temp,
+		"TMP="+temp,
+		"NO_UPDATE_NOTIFIER=1",
+	)
+	if node != nil && node.portable {
+		env = append(env, "PATH="+filepath.Dir(node.nodePath)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+	return env
+}
+
+func runNPM(directory string, env []string, node *nodeRuntime, args ...string) (string, error) {
+	if strings.HasSuffix(strings.ToLower(node.npmPath), ".js") {
+		return runCommand(directory, env, node.nodePath, append([]string{node.npmPath}, args...)...)
+	}
+	if runtime.GOOS == "windows" && strings.HasSuffix(strings.ToLower(node.npmPath), ".cmd") {
+		commandArgs := append([]string{"/d", "/s", "/c", node.npmPath}, args...)
+		return runCommand(directory, env, "cmd.exe", commandArgs...)
+	}
+	return runCommand(directory, env, node.npmPath, args...)
+}
+
+func runCommand(directory string, env []string, name string, args ...string) (string, error) {
+	command := exec.Command(name, args...)
+	command.Dir = directory
+	command.Env = env
+	output, err := command.CombinedOutput()
+	return string(output), err
+}
+
+func extractZIPSecurely(archivePath, destination string) error {
+	reader, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	if len(reader.File) > maxZIPFiles {
+		return fmt.Errorf("ZIP contains too many files (%d)", len(reader.File))
+	}
+	if err := os.MkdirAll(destination, 0700); err != nil {
+		return err
+	}
+	var extracted int64
+	cleanRoot := filepath.Clean(destination) + string(os.PathSeparator)
+	for _, file := range reader.File {
+		extracted += int64(file.UncompressedSize64)
+		if extracted > maxZIPExtractSize {
+			return errors.New("ZIP extracted size exceeds 4 GiB")
+		}
+		target := filepath.Join(destination, filepath.FromSlash(file.Name))
+		relative, err := filepath.Rel(destination, target)
+		if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) || filepath.IsAbs(file.Name) {
+			return fmt.Errorf("unsafe ZIP path %q", file.Name)
+		}
+		if file.FileInfo().IsDir() {
+			if err := os.MkdirAll(target, 0700); err != nil {
+				return err
+			}
+			continue
+		}
+		if !strings.HasPrefix(filepath.Clean(target), cleanRoot) {
+			return fmt.Errorf("unsafe ZIP path %q", file.Name)
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+			return err
+		}
+		source, err := file.Open()
+		if err != nil {
+			return err
+		}
+		targetFile, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+		if err != nil {
+			source.Close()
+			return err
+		}
+		_, copyErr := io.Copy(targetFile, io.LimitReader(source, int64(file.UncompressedSize64)+1))
+		closeErr := targetFile.Close()
+		source.Close()
+		if copyErr != nil || closeErr != nil {
+			return errors.New("could not extract ZIP entry")
+		}
+	}
+	return nil
+}
+
+func findProjectRoot(sourceDir string) (string, string, error) {
+	var packages []string
+	var indexes []string
+	err := filepath.WalkDir(sourceDir, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() && entry.Name() == "node_modules" {
+			return filepath.SkipDir
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		switch strings.ToLower(entry.Name()) {
+		case "package.json":
+			packages = append(packages, path)
+		case "index.html":
+			indexes = append(indexes, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", "", err
+	}
+	sort.Strings(packages)
+	sort.Strings(indexes)
+	if len(packages) > 0 {
+		return filepath.Dir(packages[0]), packages[0], nil
+	}
+	if len(indexes) > 0 {
+		return filepath.Dir(indexes[0]), "", nil
+	}
+	return sourceDir, "", nil
+}
+
+func detectBuildOutput(projectDir string) (string, error) {
+	for _, candidate := range []string{"dist", "build", "out", filepath.Join(".output", "public")} {
+		output := filepath.Join(projectDir, candidate)
+		if info, err := os.Stat(output); err == nil && info.IsDir() {
+			return output, nil
+		}
+	}
+	return "", errors.New("build completed but no output directory was found (checked dist, build, out, .output/public)")
+}
+
+func collectLocalArtifacts(root string) ([]stagedArtifact, error) {
+	var artifacts []stagedArtifact
+	err := filepath.WalkDir(root, func(filePath string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		relative, err := filepath.Rel(root, filePath)
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		artifacts = append(artifacts, stagedArtifact{
+			RelativePath: filepath.ToSlash(relative),
+			LocalPath:    filePath,
+			Size:         info.Size(),
+		})
+		return nil
+	})
+	return artifacts, err
+}

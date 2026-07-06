@@ -2,7 +2,7 @@ root = "."
 tmp_dir = "tmp/dev"
 
 [build]
-cmd = "go build -trimpath -ldflags=\"-H=windowsgui\" -o ./tmp/dev/zero-devops-shell-dev.exe ./cmd/server"
+cmd = "go build -trimpath -ldflags=-H=windowsgui -o ./tmp/dev/zero-devops-shell-dev.exe ./cmd/server"
 bin = "./tmp/dev/zero-devops-shell-dev.exe"
 include_ext = ["go"]
 exclude_dir = ["bin", "data", "tmp", "web", "internal/frontend/dist"]
