@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
 import { api, messageOf } from './api'
@@ -104,6 +104,11 @@ async function initialize() {
 function completeGuide() {
   localStorage.setItem('onboardingCompleted', '1')
 }
+async function openGuide() {
+  active.value = 'servers'
+  await nextTick()
+  guideVisible.value = true
+}
 onMounted(initialize)
 async function disconnect() {
   if (!selected.value) return
@@ -121,24 +126,28 @@ async function disconnect() {
     <el-aside width="224px">
       <div class="brand"><span class="brand-mark">Z</span><span>Zero DevOps</span></div>
       <el-menu v-model:default-active="active" @select="active = $event">
-        <el-menu-item index="servers">{{ $t('nav.servers') }}</el-menu-item>
-        <el-menu-item index="nginx" :disabled="!selected">{{ $t('nav.nginx') }}</el-menu-item>
-        <el-menu-item index="deploy" :disabled="!selected">{{ $t('nav.deploy') }}</el-menu-item>
+        <el-menu-item class="menu-servers" index="servers">{{ $t('nav.servers') }}</el-menu-item>
+        <el-menu-item class="menu-nginx" index="nginx" :disabled="!selected">{{ $t('nav.nginx') }}</el-menu-item>
+        <el-menu-item class="menu-deploy" index="deploy" :disabled="!selected">{{ $t('nav.deploy') }}</el-menu-item>
       </el-menu>
       <div class="aside-footer">
-        <small>{{ adminConfigured ? $t('nav.adminPassword') : $t('nav.createAdminPassword') }}</small>
-        <el-input v-if="!adminValid" v-model="adminPassword" type="password" show-password
-          :placeholder="adminConfigured ? $t('nav.enterPassword') : $t('nav.minimumPassword')"
-          @input="onPasswordInput" @keyup.enter="adminConfigured ? loginAdmin() : setupAdmin()" />
-        <el-button v-if="!adminConfigured" type="primary" size="small" :loading="adminChecking" @click="setupAdmin">{{ $t('nav.createAdmin') }}</el-button>
-        <el-button v-else-if="adminValid" size="small" @click="logoutAdmin">{{ $t('nav.logout') }}</el-button>
-        <div class="admin-status">
-          <span v-if="adminChecking">{{ $t('nav.checkingPassword') }}</span>
-          <span v-else :class="{ valid: adminValid, invalid: !adminValid }">{{ adminValid ? $t('nav.adminLoggedIn') : (adminConfigured ? $t('nav.loginRequired') : $t('nav.setupRequired')) }}</span>
+        <div class="admin-guide-area">
+          <small>{{ adminConfigured ? $t('nav.adminPassword') : $t('nav.createAdminPassword') }}</small>
+          <el-input v-if="!adminValid" v-model="adminPassword" type="password" show-password
+            :placeholder="adminConfigured ? $t('nav.enterPassword') : $t('nav.minimumPassword')"
+            @input="onPasswordInput" @keyup.enter="adminConfigured ? loginAdmin() : setupAdmin()" />
+          <el-button v-if="!adminConfigured" type="primary" size="small" :loading="adminChecking" @click="setupAdmin">{{ $t('nav.createAdmin') }}</el-button>
+          <el-button v-else-if="adminValid" size="small" @click="logoutAdmin">{{ $t('nav.logout') }}</el-button>
+          <div class="admin-status">
+            <span v-if="adminChecking">{{ $t('nav.checkingPassword') }}</span>
+            <span v-else :class="{ valid: adminValid, invalid: !adminValid }">{{ adminValid ? $t('nav.adminLoggedIn') : (adminConfigured ? $t('nav.loginRequired') : $t('nav.setupRequired')) }}</span>
+          </div>
         </div>
-        <el-button class="guide-button" plain size="small" @click="guideVisible = true">{{ $t('guide.open') }}</el-button>
-        <small>{{ $t('language') }}</small>
-        <el-select :model-value="locale" @change="changeLocale"><el-option label="English" value="en" /><el-option label="中文" value="zh" /></el-select>
+        <el-button class="guide-button" plain size="small" @click="openGuide">{{ $t('guide.open') }}</el-button>
+        <div class="language-guide-area">
+          <small>{{ $t('language') }}</small>
+          <el-select :model-value="locale" @change="changeLocale"><el-option label="English" value="en" /><el-option label="中文" value="zh" /></el-select>
+        </div>
       </div>
     </el-aside>
     <el-container>
@@ -152,7 +161,7 @@ async function disconnect() {
           <el-button type="danger" plain size="small" @click="disconnect">{{ $t('nav.disconnect') }}</el-button>
         </div>
       </el-header>
-      <el-main>
+      <el-main class="workspace-main">
         <ServerList v-if="active === 'servers'" @select="selectServer" />
         <NginxDashboard v-else-if="active === 'nginx' && selected" :server="selected" :admin-valid="adminValid" :key="refreshKey" @deploy="active = 'deploy'" />
         <DeploymentForm v-else-if="active === 'deploy' && selected" :server="selected" @deployed="refreshKey++; active = 'nginx'" />

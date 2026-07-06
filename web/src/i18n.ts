@@ -37,6 +37,16 @@ const messages = {
         text: 'New service creates a new website entry. Replace build only updates files for an existing website and does not change or restart its configuration.',
         tip: 'ZIP projects are built locally in a temporary folder. Only the final website files are sent to the server.'
       },
+      admin: {
+        title: 'Unlock advanced editing when needed',
+        text: 'The administrator password only unlocks sensitive source-file editing. Everyday viewing, connection, and release work remain straightforward.',
+        tip: 'Keep the password with the responsible owner. Do not share it in chat or documents.'
+      },
+      settings: {
+        title: 'Language and help are always available',
+        text: 'Switch between Chinese and English here. Use Getting started at any time to replay this tour.',
+        tip: 'Your language and completed-guide preference are remembered on this computer.'
+      },
       safety: {
         title: 'Check before applying configuration changes',
         text: 'After editing configuration, click Check. Reload Config is available only when the check succeeds.',
@@ -119,6 +129,16 @@ const messages = {
         title: '新建网站或替换网站文件',
         text: '“新建服务”会创建一个新网站；“仅替换构建产物”只更新已有网站的文件，不修改也不重启网站配置。',
         tip: 'ZIP 项目只在本机临时目录中构建，服务器最终只会收到可以直接访问的网站文件。'
+      },
+      admin: {
+        title: '需要时再解锁高级编辑',
+        text: '管理员密码只用于解锁敏感的源文件编辑。日常查看、连接和发布操作仍然保持简单。',
+        tip: '请由负责人保管管理员密码，不要在聊天或文档中传播。'
+      },
+      settings: {
+        title: '随时切换语言和重新学习',
+        text: '这里可以切换中文与英文。任何时候点击“新手引导”，都可以重新播放本次漫游。',
+        tip: '语言和是否完成引导的设置会保存在当前电脑上。'
       },
       safety: {
         title: '配置变更先检查，再应用',
