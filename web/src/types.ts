@@ -13,6 +13,9 @@ export interface NginxBlock {
   rootPath: string
   hasProxy: boolean
   raw: string
+  htmlProject: boolean
+  projectTitle?: string
+  titlePath?: string
 }
 
 export interface NginxConfigFile {

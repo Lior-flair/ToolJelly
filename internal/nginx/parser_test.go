@@ -67,3 +67,23 @@ server {
 		t.Fatalf("lost included source path: %#v", blocks[1])
 	}
 }
+
+func TestHTMLCandidatesIncludesRootAndTryFilesFallbacks(t *testing.T) {
+	block := ServerBlock{
+		RootPath: "/srv/site",
+		Raw: `location / {
+  try_files $uri $uri/ /spa/index.html =404;
+  try_files $uri @backend;
+}`,
+	}
+	got := HTMLCandidates(block)
+	want := []string{"/srv/site/index.html", "/srv/site/spa/index.html"}
+	if len(got) != len(want) {
+		t.Fatalf("HTMLCandidates() = %#v; want %#v", got, want)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("HTMLCandidates()[%d] = %q; want %q", index, got[index], want[index])
+		}
+	}
+}

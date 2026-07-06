@@ -1,18 +1,22 @@
 package nginx
 
 import (
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
 )
 
 type ServerBlock struct {
-	File       string `json:"file"`
-	Index      int    `json:"index"`
-	ListenPort int    `json:"listenPort"`
-	RootPath   string `json:"rootPath"`
-	HasProxy   bool   `json:"hasProxy"`
-	Raw        string `json:"raw"`
+	File         string `json:"file"`
+	Index        int    `json:"index"`
+	ListenPort   int    `json:"listenPort"`
+	RootPath     string `json:"rootPath"`
+	HasProxy     bool   `json:"hasProxy"`
+	Raw          string `json:"raw"`
+	HTMLProject  bool   `json:"htmlProject"`
+	ProjectTitle string `json:"projectTitle,omitempty"`
+	TitlePath    string `json:"titlePath,omitempty"`
 }
 
 var (
@@ -23,6 +27,7 @@ var (
 	portAtEndRE = regexp.MustCompile(`:(\d+)$`)
 	digitsRE    = regexp.MustCompile(`^\d+$`)
 	dumpHeader  = regexp.MustCompile(`(?m)^# configuration file (.+):\r?$`)
+	tryFilesRE  = regexp.MustCompile(`(?m)^\s*try_files\s+([^;]+);`)
 )
 
 type ConfigFile struct {
@@ -74,6 +79,33 @@ func Parse(file, source string) []ServerBlock {
 		offset = end + 1
 	}
 	return blocks
+}
+
+// HTMLCandidates returns possible HTML entry files for a server block.
+// try_files fallbacks are URIs, so /app/index.html resolves below root.
+func HTMLCandidates(block ServerBlock) []string {
+	if !strings.HasPrefix(block.RootPath, "/") {
+		return nil
+	}
+	candidates := []string{path.Join(block.RootPath, "index.html")}
+	seen := map[string]bool{candidates[0]: true}
+	for _, match := range tryFilesRE.FindAllStringSubmatch(block.Raw, -1) {
+		if len(match) < 2 {
+			continue
+		}
+		for _, value := range strings.Fields(match[1]) {
+			if strings.HasPrefix(value, "=") || strings.HasPrefix(value, "@") ||
+				strings.Contains(value, "$") || !strings.HasSuffix(strings.ToLower(value), ".html") {
+				continue
+			}
+			candidate := path.Join(block.RootPath, strings.TrimPrefix(value, "/"))
+			if !seen[candidate] {
+				candidates = append(candidates, candidate)
+				seen[candidate] = true
+			}
+		}
+	}
+	return candidates
 }
 
 func parseListenPort(source string) int {

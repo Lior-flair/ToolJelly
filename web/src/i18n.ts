@@ -4,13 +4,13 @@ const messages = {
   en: {
     nav: {
       servers: 'Servers', nginx: 'Nginx', deploy: 'Deploy', selected: 'Connected', disconnect: 'Disconnect',
-      adminPassword: 'Admin password', createAdminPassword: 'First-run admin setup', enterPassword: 'Enter admin password',
-      minimumPassword: 'At least 8 characters', createAdmin: 'Create administrator', logout: 'Log out',
-      checkingPassword: 'Authenticating…', adminLoggedIn: 'Administrator logged in', loginRequired: 'Login required',
+      adminPassword: 'Admin Token', createAdminPassword: 'First-run admin setup', enterPassword: 'Enter admin password as token',
+      minimumPassword: 'At least 8 characters', createAdmin: 'Create administrator', logout: 'Clear token',
+      checkingPassword: 'Validating token…', adminLoggedIn: 'Source Files unlocked', loginRequired: 'Token required for Source Files',
       setupRequired: 'Create an admin password to continue', passwordLength: 'Use at least 8 characters',
       adminCreated: 'Administrator password created', loginSuccess: 'Administrator login successful'
     },
-    common: { actions: 'Actions', cancel: 'Cancel', remove: 'Remove', loading: 'Loading', none: 'None' },
+    common: { actions: 'Actions', cancel: 'Cancel', remove: 'Remove', loading: 'Loading', none: 'None', edit: 'Edit', save: 'Save' },
     server: {
       title: 'Servers', subtitle: 'Your Nginx hosts in one quiet place.', add: 'Add server', import: 'Import Excel', export: 'Export',
       ip: 'IP address', port: 'SSH port', user: 'Username', password: 'Password', connect: 'Connect', connected: 'SSH connected',
@@ -25,7 +25,8 @@ const messages = {
       validateSave: 'Save root', updated: 'Root updated; run Check before reloading', serviceList: 'Service List', sourceFiles: 'Source Files',
       reset: 'Reset', save: 'Save', selectFile: 'Select a configuration file', fileSaved: 'Configuration saved; run Check before reloading',
       validationResult: 'Nginx command feedback', reloadBlocked: 'Not executed', check: 'Check', reloadConfig: 'Reload Config',
-      checkPassed: 'Nginx configuration check passed', checkFailed: 'Nginx configuration check failed', reloadComplete: 'Nginx reloaded successfully'
+      checkPassed: 'Nginx configuration check passed', checkFailed: 'Nginx configuration check failed', reloadComplete: 'Nginx reloaded successfully',
+      projectTitle: 'Project title', untitledProject: 'HTML project (no title)', editProjectTitle: 'Edit project title', titleUpdated: 'Project title updated'
     },
     deploy: {
       title: 'Deploy service', subtitle: 'Create an Nginx service or refresh its existing build.', operation: 'Operation',
@@ -53,13 +54,13 @@ const messages = {
   zh: {
     nav: {
       servers: '服务器', nginx: 'Nginx 配置', deploy: '部署', selected: '已连接', disconnect: '断开连接',
-      adminPassword: '管理员密码', createAdminPassword: '首次管理员设置', enterPassword: '请输入管理员密码',
-      minimumPassword: '至少 8 个字符', createAdmin: '创建管理员', logout: '退出登录',
-      checkingPassword: '正在认证…', adminLoggedIn: '管理员已登录', loginRequired: '需要登录',
+      adminPassword: '管理员令牌', createAdminPassword: '首次管理员设置', enterPassword: '输入管理员密码作为令牌',
+      minimumPassword: '至少 8 个字符', createAdmin: '创建管理员', logout: '清除令牌',
+      checkingPassword: '正在验证令牌…', adminLoggedIn: '源文件已解锁', loginRequired: '查看源文件需要令牌',
       setupRequired: '请先创建管理员密码', passwordLength: '密码至少需要 8 个字符',
       adminCreated: '管理员密码已创建', loginSuccess: '管理员登录成功'
     },
-    common: { actions: '操作', cancel: '取消', remove: '删除', loading: '加载中', none: '无' },
+    common: { actions: '操作', cancel: '取消', remove: '删除', loading: '加载中', none: '无', edit: '编辑', save: '保存' },
     server: {
       title: '服务器', subtitle: '在一个简洁的界面中管理所有 Nginx 主机。', add: '添加服务器', import: '导入 Excel', export: '导出',
       ip: 'IP 地址', port: 'SSH 端口', user: '用户名', password: '密码', connect: '连接', connected: 'SSH 已连接',
@@ -74,7 +75,8 @@ const messages = {
       validateSave: '保存根目录', updated: '根目录已更新，请先检查再重新加载', serviceList: '服务列表', sourceFiles: '源文件',
       reset: '重置', save: '保存', selectFile: '请选择配置文件', fileSaved: '配置已保存，请先检查再重新加载',
       validationResult: 'Nginx 命令反馈', reloadBlocked: '未执行', check: '检查', reloadConfig: '重新加载配置',
-      checkPassed: 'Nginx 配置检查通过', checkFailed: 'Nginx 配置检查失败', reloadComplete: 'Nginx 已成功重新加载'
+      checkPassed: 'Nginx 配置检查通过', checkFailed: 'Nginx 配置检查失败', reloadComplete: 'Nginx 已成功重新加载',
+      projectTitle: '项目标题', untitledProject: 'HTML 项目（无标题）', editProjectTitle: '编辑项目标题', titleUpdated: '项目标题已更新'
     },
     deploy: {
       title: '部署服务', subtitle: '创建 Nginx 服务或更新已有构建产物。', operation: '操作类型',

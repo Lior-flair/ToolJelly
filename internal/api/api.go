@@ -52,25 +52,27 @@ func (a *API) Router() *gin.Engine {
 	api.GET("/admin/status", a.adminStatus)
 	api.POST("/admin/setup", a.setupAdmin)
 	api.POST("/admin/login", a.loginAdmin)
+	api.POST("/admin/source-token", a.loginAdmin)
 	api.GET("/admin/verify", a.verifyAdmin)
 	api.POST("/admin/logout", a.logoutAdmin)
 	api.GET("/servers", a.listServers)
 	api.GET("/servers/export", a.exportServers)
-	api.POST("/servers", a.admin(), a.createServer)
-	api.POST("/servers/import", a.admin(), a.importServers)
-	api.DELETE("/servers/:id", a.admin(), a.deleteServer)
-	api.POST("/servers/:id/connect", a.admin(), a.connectServer)
-	api.DELETE("/servers/:id/connect", a.admin(), a.disconnectServer)
+	api.POST("/servers", a.createServer)
+	api.POST("/servers/import", a.importServers)
+	api.DELETE("/servers/:id", a.deleteServer)
+	api.POST("/servers/:id/connect", a.connectServer)
+	api.DELETE("/servers/:id/connect", a.disconnectServer)
 	api.GET("/servers/:id/nginx", a.listNginx)
-	api.GET("/servers/:id/nginx/files", a.listNginxFiles)
-	api.PUT("/servers/:id/nginx/root", a.admin(), a.updateRoot)
+	api.GET("/servers/:id/nginx/files", a.admin(), a.listNginxFiles)
+	api.PUT("/servers/:id/nginx/title", a.updateProjectTitle)
+	api.PUT("/servers/:id/nginx/root", a.updateRoot)
 	api.PUT("/servers/:id/nginx/files", a.admin(), a.saveNginxFile)
-	api.POST("/servers/:id/nginx/check", a.admin(), a.checkNginx)
-	api.POST("/servers/:id/nginx/reload", a.admin(), a.reloadNginx)
-	api.POST("/servers/:id/deploy/validate", a.admin(), a.validateDeployment)
-	api.POST("/servers/:id/deploy/uploads", a.admin(), a.startUpload)
-	api.POST("/servers/:id/deploy/uploads/:uploadId/files", a.admin(), a.uploadFile)
-	api.POST("/servers/:id/deploy", a.admin(), a.deploy)
+	api.POST("/servers/:id/nginx/check", a.checkNginx)
+	api.POST("/servers/:id/nginx/reload", a.reloadNginx)
+	api.POST("/servers/:id/deploy/validate", a.validateDeployment)
+	api.POST("/servers/:id/deploy/uploads", a.startUpload)
+	api.POST("/servers/:id/deploy/uploads/:uploadId/files", a.uploadFile)
+	api.POST("/servers/:id/deploy", a.deploy)
 
 	r.NoRoute(func(c *gin.Context) {
 		if a.Static == nil {
@@ -113,7 +115,7 @@ func (a *API) serveIndex(c *gin.Context) {
 func (a *API) admin() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !a.validAdminSession(c.GetHeader("X-Admin-Token")) {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "administrator authentication required"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "valid administrator token required"})
 			return
 		}
 		c.Next()

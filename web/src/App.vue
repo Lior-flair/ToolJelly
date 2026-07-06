@@ -61,7 +61,7 @@ async function loginAdmin() {
   const requestVersion = ++authRequestVersion
   adminChecking.value = true
   try {
-    const { data } = await api.post('/admin/login', { password: adminPassword.value })
+    const { data } = await api.post('/admin/source-token', { password: adminPassword.value })
     if (requestVersion !== authRequestVersion) return
     sessionStorage.setItem('adminToken', data.token)
     adminPassword.value = ''

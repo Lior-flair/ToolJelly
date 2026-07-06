@@ -86,7 +86,7 @@ func (a *API) loginAdmin(c *gin.Context) {
 
 func (a *API) verifyAdmin(c *gin.Context) {
 	if !a.validAdminSession(c.GetHeader("X-Admin-Token")) {
-		fail(c, http.StatusUnauthorized, "administrator login required")
+		fail(c, http.StatusUnauthorized, "valid administrator token required")
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"valid": true})

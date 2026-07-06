@@ -15,6 +15,8 @@ const activeTab = ref('services')
 const code = ref<NginxBlock>()
 const editing = ref<NginxBlock>()
 const newRoot = ref('')
+const editingTitle = ref<NginxBlock>()
+const newTitle = ref('')
 const selectedFile = ref<NginxConfigFile>()
 const draft = ref('')
 const feedback = ref<{ testOutput: string; reloadOutput: string }>()
@@ -27,17 +29,34 @@ const sortByRoot = (a: NginxBlock, b: NginxBlock) => (a.rootPath || '').localeCo
 async function load() {
   loading.value = true
   try {
-    const [blockResponse, fileResponse] = await Promise.all([
-      api.get(`/servers/${props.server.id}/nginx`),
-      api.get(`/servers/${props.server.id}/nginx/files`),
-    ])
+    const blockResponse = await api.get(`/servers/${props.server.id}/nginx`)
     blocks.value = blockResponse.data
-    files.value = fileResponse.data
-    if (selectedFile.value) selectFile(files.value.find(file => file.path === selectedFile.value?.path) || files.value[0])
+    if (props.adminValid) await loadFiles()
   }
   catch (e) { ElMessage.error(messageOf(e)) } finally { loading.value = false }
 }
+async function loadFiles() {
+  const fileResponse = await api.get(`/servers/${props.server.id}/nginx/files`)
+  files.value = fileResponse.data
+  if (selectedFile.value) selectFile(files.value.find(file => file.path === selectedFile.value?.path) || files.value[0])
+}
 function edit(block: NginxBlock) { editing.value = block; newRoot.value = block.rootPath }
+function editTitle(block: NginxBlock) { editingTitle.value = block; newTitle.value = block.projectTitle || '' }
+async function saveTitle() {
+  if (!editingTitle.value?.titlePath) return
+  try {
+    await api.put(`/servers/${props.server.id}/nginx/title`, {
+      file: editingTitle.value.file,
+      index: editingTitle.value.index,
+      titlePath: editingTitle.value.titlePath,
+      oldTitle: editingTitle.value.projectTitle || '',
+      newTitle: newTitle.value,
+    })
+    ElMessage.success(t('nginx.titleUpdated'))
+    editingTitle.value = undefined
+    await load()
+  } catch (e) { ElMessage.error(messageOf(e)) }
+}
 async function saveRoot() {
   if (!editing.value) return
   try {
@@ -97,8 +116,14 @@ async function reloadConfig() {
   } finally { reloading.value = false }
 }
 onMounted(load)
-watch(() => props.adminValid, valid => {
-  if (!valid && activeTab.value === 'files') activeTab.value = 'services'
+watch(() => props.adminValid, async valid => {
+  if (!valid) {
+    if (activeTab.value === 'files') activeTab.value = 'services'
+    files.value = []
+    selectedFile.value = undefined
+    return
+  }
+  try { await loadFiles() } catch (e) { ElMessage.error(messageOf(e)) }
 })
 </script>
 
@@ -115,6 +140,15 @@ watch(() => props.adminValid, valid => {
     <el-tabs v-model="activeTab" class="nginx-tabs">
       <el-tab-pane :label="$t('nginx.serviceList')" name="services">
     <el-table :data="blocks" v-loading="loading" :empty-text="$t('nginx.empty')">
+      <el-table-column :label="$t('nginx.projectTitle')" min-width="180">
+        <template #default="{ row }">
+          <div v-if="row.htmlProject" class="project-title-cell">
+            <span>{{ row.projectTitle || $t('nginx.untitledProject') }}</span>
+            <el-button v-if="row.titlePath" text type="primary" @click="editTitle(row)">{{ $t('common.edit') }}</el-button>
+          </div>
+          <span v-else>—</span>
+        </template>
+      </el-table-column>
       <el-table-column prop="listenPort" :label="$t('nginx.port')" width="120" sortable :sort-method="sortByPort" />
       <el-table-column prop="rootPath" :label="$t('nginx.root')" sortable :sort-method="sortByRoot"><template #default="{ row }"><code>{{ row.rootPath || '—' }}</code></template></el-table-column>
       <el-table-column :label="$t('nginx.proxy')" width="150"><template #default="{ row }"><el-tag :type="row.hasProxy ? 'success' : 'info'">{{ row.hasProxy ? $t('nginx.enabled') : $t('common.none') }}</el-tag></template></el-table-column>
@@ -143,6 +177,13 @@ watch(() => props.adminValid, valid => {
       <el-alert type="warning" :closable="false" :title="$t('nginx.editWarning')" />
       <el-form label-position="top"><el-form-item :label="$t('nginx.root')"><el-input v-model="newRoot" /></el-form-item></el-form>
       <template #footer><el-button @click="editing = undefined">{{ $t('common.cancel') }}</el-button><el-button type="primary" @click="saveRoot">{{ $t('nginx.validateSave') }}</el-button></template>
+    </el-dialog>
+    <el-dialog :model-value="!!editingTitle" :title="$t('nginx.editProjectTitle')" width="480px" @close="editingTitle = undefined">
+      <el-form label-position="top">
+        <el-form-item :label="$t('nginx.projectTitle')"><el-input v-model="newTitle" maxlength="512" show-word-limit /></el-form-item>
+        <small class="muted">{{ editingTitle?.titlePath }}</small>
+      </el-form>
+      <template #footer><el-button @click="editingTitle = undefined">{{ $t('common.cancel') }}</el-button><el-button type="primary" @click="saveTitle">{{ $t('common.save') }}</el-button></template>
     </el-dialog>
     <el-dialog :model-value="!!feedback" :title="$t('nginx.validationResult')" width="680px" @close="feedback = undefined">
       <h4>nginx -t</h4><pre class="command-output">{{ feedback?.testOutput || '—' }}</pre>

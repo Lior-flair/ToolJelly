@@ -3,6 +3,7 @@ package api
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -34,11 +35,49 @@ func (a *API) listNginx(c *gin.Context) {
 	for _, file := range files {
 		result = append(result, nginx.Parse(file.Path, file.Content)...)
 	}
+	a.enrichProjectTitles(id, result)
 	if err := a.syncNginxServices(id, result); err != nil {
 		fail(c, http.StatusInternalServerError, "configuration was scanned but could not be synchronized")
 		return
 	}
 	c.JSON(http.StatusOK, result)
+}
+
+func (a *API) enrichProjectTitles(id uint, blocks []nginx.ServerBlock) {
+	const inspectHTML = `import base64,html,json,os,re,sys
+paths=json.loads(base64.b64decode(sys.argv[1]))
+result={"htmlProject":False,"projectTitle":"","titlePath":""}
+for p in paths:
+ if not os.path.isfile(p): continue
+ result["htmlProject"]=True
+ with open(p,"r",encoding="utf-8",errors="replace") as f: text=f.read(2097152)
+ m=re.search(r"<title\b[^>]*>(.*?)</title\s*>",text,re.I|re.S)
+ if m:
+  result["projectTitle"]=html.unescape(m.group(1)).strip(); result["titlePath"]=p
+  break
+print(json.dumps(result))`
+	for index := range blocks {
+		candidates := nginx.HTMLCandidates(blocks[index])
+		if len(candidates) == 0 {
+			continue
+		}
+		raw, _ := json.Marshal(candidates)
+		encoded := base64.StdEncoding.EncodeToString(raw)
+		output, err := a.SSH.Run(id, "python3 -c "+shellQuote(inspectHTML)+" "+shellQuote(encoded))
+		if err != nil {
+			continue
+		}
+		var result struct {
+			HTMLProject  bool   `json:"htmlProject"`
+			ProjectTitle string `json:"projectTitle"`
+			TitlePath    string `json:"titlePath"`
+		}
+		if json.Unmarshal(output, &result) == nil {
+			blocks[index].HTMLProject = result.HTMLProject
+			blocks[index].ProjectTitle = result.ProjectTitle
+			blocks[index].TitlePath = result.TitlePath
+		}
+	}
 }
 
 func (a *API) listNginxFiles(c *gin.Context) {
@@ -213,6 +252,73 @@ type rootUpdate struct {
 	Index   int    `json:"index" binding:"min=0"`
 	OldRoot string `json:"oldRoot" binding:"required"`
 	NewRoot string `json:"newRoot" binding:"required"`
+}
+
+type projectTitleUpdate struct {
+	File      string `json:"file" binding:"required"`
+	Index     int    `json:"index" binding:"min=0"`
+	TitlePath string `json:"titlePath" binding:"required"`
+	OldTitle  string `json:"oldTitle"`
+	NewTitle  string `json:"newTitle"`
+}
+
+func (a *API) updateProjectTitle(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	var input projectTitleUpdate
+	if err := c.ShouldBindJSON(&input); err != nil || len(input.NewTitle) > 512 ||
+		strings.ContainsRune(input.NewTitle, '\x00') {
+		fail(c, http.StatusBadRequest, "valid project title details are required")
+		return
+	}
+	files, err := a.scanNginx(id)
+	if err != nil {
+		fail(c, http.StatusBadGateway, err.Error())
+		return
+	}
+	allowed := false
+	for _, file := range files {
+		for _, block := range nginx.Parse(file.Path, file.Content) {
+			if block.File != input.File || block.Index != input.Index {
+				continue
+			}
+			for _, candidate := range nginx.HTMLCandidates(block) {
+				if candidate == input.TitlePath {
+					allowed = true
+					break
+				}
+			}
+		}
+	}
+	if !allowed {
+		fail(c, http.StatusConflict, "the HTML entry file no longer belongs to this Nginx service")
+		return
+	}
+	payload, _ := json.Marshal(input)
+	encoded := base64.StdEncoding.EncodeToString(payload)
+	const replaceTitle = `import base64,html,json,os,re,sys,tempfile
+p=json.loads(base64.b64decode(sys.argv[1])); target=p["titlePath"]
+with open(target,"r",encoding="utf-8",errors="strict") as f: text=f.read()
+m=re.search(r"<title\b[^>]*>(.*?)</title\s*>",text,re.I|re.S)
+assert m is not None,"title tag is missing"
+assert html.unescape(m.group(1)).strip()==p["oldTitle"],"title changed since it was scanned"
+replacement=m.group(0)[:m.start(1)-m.start(0)]+html.escape(p["newTitle"],quote=False)+m.group(0)[m.end(1)-m.start(0):]
+updated=text[:m.start()]+replacement+text[m.end():]
+fd,temp=tempfile.mkstemp(prefix=".zero-title-",dir=os.path.dirname(target))
+try:
+ with os.fdopen(fd,"w",encoding="utf-8") as f: f.write(updated)
+ os.chmod(temp,os.stat(target).st_mode); os.replace(temp,target)
+except:
+ try: os.unlink(temp)
+ except: pass
+ raise`
+	if output, err := a.SSH.Run(id, "python3 -c "+shellQuote(replaceTitle)+" "+shellQuote(encoded)); err != nil {
+		fail(c, http.StatusBadGateway, fmt.Sprintf("could not update project title: %v: %s", err, output))
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"updated": true})
 }
 
 func (a *API) updateRoot(c *gin.Context) {
