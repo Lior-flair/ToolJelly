@@ -44,6 +44,32 @@ func TestExtractZIPRejectsTraversal(t *testing.T) {
 	}
 }
 
+func TestNPMLockValidation(t *testing.T) {
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, "package-lock.json"), []byte(`{"lockfileVersion":3}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !hasUsableNPMLock(project) {
+		t.Fatal("valid package-lock.json was rejected")
+	}
+	if err := os.WriteFile(filepath.Join(project, "package-lock.json"), []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if hasUsableNPMLock(project) {
+		t.Fatal("package-lock.json without lockfileVersion was accepted")
+	}
+}
+
+func TestNPMLockUsageErrorDetection(t *testing.T) {
+	output := "npm error code EUSAGE\nThe `npm ci` command can only install with an existing package-lock.json"
+	if !isNPMLockUsageError(output) {
+		t.Fatal("expected npm lock usage failure to enable fallback")
+	}
+	if isNPMLockUsageError("npm error code E401") {
+		t.Fatal("authentication errors must not enable npm install fallback")
+	}
+}
+
 func createTestZIP(t *testing.T, destination string, files map[string]string) {
 	t.Helper()
 	output, err := os.Create(destination)

@@ -3,6 +3,7 @@ package api
 import (
 	"archive/zip"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -70,11 +71,20 @@ func prepareLocalArtifacts(session *uploadSession, report localBuildReporter) ([
 
 		env := isolatedBuildEnvironment(session.Directory, node)
 		installArgs := []string{"install", "--no-audit", "--no-fund"}
-		if _, err := os.Stat(filepath.Join(projectDir, "package-lock.json")); err == nil {
+		useCleanInstall := hasUsableNPMLock(projectDir)
+		if useCleanInstall {
 			installArgs[0] = "ci"
 		}
-		if output, err := runNPM(projectDir, env, node, installArgs...); err != nil {
-			return nil, fmt.Errorf("local npm dependency installation failed: %w\n%s", err, output)
+		if output, installErr := runNPM(projectDir, env, node, installArgs...); installErr != nil {
+			if useCleanInstall && isNPMLockUsageError(output) {
+				report("build", "running", "package-lock.json is unusable or out of sync; falling back to temporary npm install")
+				fallbackOutput, fallbackErr := runNPM(projectDir, env, node, "install", "--no-audit", "--no-fund")
+				if fallbackErr != nil {
+					return nil, fmt.Errorf("local npm dependency installation failed after npm ci fallback: %w\n%s\n%s", fallbackErr, output, fallbackOutput)
+				}
+			} else {
+				return nil, fmt.Errorf("local npm dependency installation failed: %w\n%s", installErr, output)
+			}
 		}
 		if output, err := runNPM(projectDir, env, node, "run", "build"); err != nil {
 			return nil, fmt.Errorf("local npm build failed: %w\n%s", err, output)
@@ -88,6 +98,31 @@ func prepareLocalArtifacts(session *uploadSession, report localBuildReporter) ([
 		report("build", "done", "No package.json found; ZIP is treated as pre-built static artifacts")
 	}
 	return collectLocalArtifacts(outputDir)
+}
+
+func hasUsableNPMLock(projectDir string) bool {
+	for _, name := range []string{"package-lock.json", "npm-shrinkwrap.json"} {
+		content, err := os.ReadFile(filepath.Join(projectDir, name))
+		if err != nil {
+			continue
+		}
+		var metadata struct {
+			LockfileVersion int `json:"lockfileVersion"`
+		}
+		if json.Unmarshal(content, &metadata) == nil && metadata.LockfileVersion >= 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func isNPMLockUsageError(output string) bool {
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "npm error code eusage") ||
+		strings.Contains(lower, "npm ci") && (strings.Contains(lower, "lock file") ||
+			strings.Contains(lower, "package-lock") ||
+			strings.Contains(lower, "npm-shrinkwrap") ||
+			strings.Contains(lower, "in sync"))
 }
 
 func prepareNodeRuntime(taskDir string) (*nodeRuntime, error) {
