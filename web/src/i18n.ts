@@ -10,6 +10,39 @@ const messages = {
       setupRequired: 'Create an admin password to continue', passwordLength: 'Use at least 8 characters',
       adminCreated: 'Administrator password created', loginSuccess: 'Administrator login successful'
     },
+    guide: {
+      open: 'Getting started', dialogTitle: 'Welcome to Zero DevOps', previous: 'Back', next: 'Next', finish: 'Start using', skip: 'Skip guide',
+      welcome: {
+        title: 'Manage websites without memorizing commands',
+        text: 'This application brings server websites, releases, and configuration checks into one visual workspace.',
+        tip: 'Your first task is simply: add a server, connect it, then choose the website you want to manage.'
+      },
+      server: {
+        title: 'Add the server that hosts your website',
+        text: 'Open Servers and select Add server. Enter the address, connection port, username, and password supplied by your technical team.',
+        tip: 'The saved connection password is encrypted. It is never displayed again or included as plain text in exports.'
+      },
+      connect: {
+        title: 'Connect before managing a website',
+        text: 'Click Connect beside a server. After the connection succeeds, the application automatically reads the website list.',
+        tip: 'If connection fails, first confirm the address, account, password, and whether the server is reachable.'
+      },
+      services: {
+        title: 'Identify websites from the service list',
+        text: 'Each row shows the website port, file location, project title, and whether requests are forwarded to another application.',
+        tip: 'Use the port or project title to locate the website. Configuration code is available when deeper inspection is needed.'
+      },
+      deploy: {
+        title: 'Create a website or replace its files',
+        text: 'New service creates a new website entry. Replace build only updates files for an existing website and does not change or restart its configuration.',
+        tip: 'ZIP projects are built locally in a temporary folder. Only the final website files are sent to the server.'
+      },
+      safety: {
+        title: 'Check before applying configuration changes',
+        text: 'After editing configuration, click Check. Reload Config is available only when the check succeeds.',
+        tip: 'Replacing website files does not require a configuration check or reload.'
+      }
+    },
     common: { actions: 'Actions', cancel: 'Cancel', remove: 'Remove', loading: 'Loading', none: 'None', edit: 'Edit', save: 'Save' },
     server: {
       title: 'Servers', subtitle: 'Your Nginx hosts in one quiet place.', add: 'Add server', import: 'Import Excel', export: 'Export',
@@ -59,6 +92,39 @@ const messages = {
       checkingPassword: '正在验证令牌…', adminLoggedIn: '源文件已解锁', loginRequired: '查看源文件需要令牌',
       setupRequired: '请先创建管理员密码', passwordLength: '密码至少需要 8 个字符',
       adminCreated: '管理员密码已创建', loginSuccess: '管理员登录成功'
+    },
+    guide: {
+      open: '新手引导', dialogTitle: '欢迎使用 Zero DevOps', previous: '上一步', next: '下一步', finish: '开始使用', skip: '跳过引导',
+      welcome: {
+        title: '不记命令，也能管理网站',
+        text: '这个软件把服务器上的网站、版本发布和配置检查集中到了一个可视化工作台中。',
+        tip: '最常用的流程只有三步：添加服务器、连接服务器、选择要管理的网站。'
+      },
+      server: {
+        title: '先添加网站所在的服务器',
+        text: '进入“服务器”，点击“添加服务器”，填写技术人员提供的服务器地址、连接端口、用户名和密码。',
+        tip: '连接密码会加密保存，之后不会在界面或导出文件中以明文展示。'
+      },
+      connect: {
+        title: '连接后才能管理网站',
+        text: '点击服务器右侧的“连接”。连接成功后，软件会自动读取这台服务器上的网站列表。',
+        tip: '连接失败时，请先确认服务器地址、账号、密码以及网络是否可访问。'
+      },
+      services: {
+        title: '在服务列表中找到目标网站',
+        text: '每一行会显示网站端口、文件位置、项目标题，以及请求是否转发给其他应用。',
+        tip: '通常可以通过端口或项目标题找到目标网站，需要深入查看时再打开配置代码。'
+      },
+      deploy: {
+        title: '新建网站或替换网站文件',
+        text: '“新建服务”会创建一个新网站；“仅替换构建产物”只更新已有网站的文件，不修改也不重启网站配置。',
+        tip: 'ZIP 项目只在本机临时目录中构建，服务器最终只会收到可以直接访问的网站文件。'
+      },
+      safety: {
+        title: '配置变更先检查，再应用',
+        text: '编辑配置后先点击“检查”。只有检查通过，“重新加载配置”按钮才可以使用。',
+        tip: '仅替换网站文件时，不需要检查或重新加载配置。'
+      }
     },
     common: { actions: '操作', cancel: '取消', remove: '删除', loading: '加载中', none: '无', edit: '编辑', save: '保存' },
     server: {

@@ -1,1 +1,1 @@
-{"root":["./src/api.ts","./src/env.d.ts","./src/i18n.ts","./src/main.ts","./src/types.ts","./src/app.vue","./src/components/deploymentform.vue","./src/components/nginxdashboard.vue","./src/components/serverlist.vue"],"version":"5.7.3"}
+{"root":["./src/api.ts","./src/env.d.ts","./src/i18n.ts","./src/main.ts","./src/types.ts","./src/app.vue","./src/components/deploymentform.vue","./src/components/nginxdashboard.vue","./src/components/onboardingguide.vue","./src/components/serverlist.vue"],"version":"5.7.3"}

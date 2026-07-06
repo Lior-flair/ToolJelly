@@ -2,6 +2,8 @@
 
 一个以单二进制文件运行的 Nginx 服务器与部署管理工具。在 Windows 上双击可执行文件后，程序会在独立的原生 WebView2 窗口中打开内嵌的可视化界面，不会启动浏览器或显示控制台窗口。Go 进程内嵌 Vue 用户界面，使用 SQLite 存储服务器元数据，通过 AES-256-GCM 加密 SSH 密码，并在内存中维护 SSH/SFTP 会话。
 
+面向产品和非技术人员的完整操作说明：[INSTRUCTION_MANUAL.md](INSTRUCTION_MANUAL.md)。
+
 ## 项目结构
 
 ```text

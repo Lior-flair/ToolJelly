@@ -6,6 +6,7 @@ import { api, messageOf } from './api'
 import ServerList from './components/ServerList.vue'
 import NginxDashboard from './components/NginxDashboard.vue'
 import DeploymentForm from './components/DeploymentForm.vue'
+import OnboardingGuide from './components/OnboardingGuide.vue'
 import type { Server } from './types'
 
 const selected = ref<Server>()
@@ -15,6 +16,7 @@ const adminPassword = ref('')
 const adminConfigured = ref(false)
 const adminValid = ref(false)
 const adminChecking = ref(false)
+const guideVisible = ref(false)
 let loginTimer: ReturnType<typeof setTimeout> | undefined
 let authRequestVersion = 0
 const { locale, t } = useI18n()
@@ -95,7 +97,14 @@ function changeLocale(value: string) {
   locale.value = value
   localStorage.setItem('locale', value)
 }
-onMounted(loadAdminStatus)
+async function initialize() {
+  await loadAdminStatus()
+  if (localStorage.getItem('onboardingCompleted') !== '1') guideVisible.value = true
+}
+function completeGuide() {
+  localStorage.setItem('onboardingCompleted', '1')
+}
+onMounted(initialize)
 async function disconnect() {
   if (!selected.value) return
   try {
@@ -127,6 +136,7 @@ async function disconnect() {
           <span v-if="adminChecking">{{ $t('nav.checkingPassword') }}</span>
           <span v-else :class="{ valid: adminValid, invalid: !adminValid }">{{ adminValid ? $t('nav.adminLoggedIn') : (adminConfigured ? $t('nav.loginRequired') : $t('nav.setupRequired')) }}</span>
         </div>
+        <el-button class="guide-button" plain size="small" @click="guideVisible = true">{{ $t('guide.open') }}</el-button>
         <small>{{ $t('language') }}</small>
         <el-select :model-value="locale" @change="changeLocale"><el-option label="English" value="en" /><el-option label="中文" value="zh" /></el-select>
       </div>
@@ -148,5 +158,6 @@ async function disconnect() {
         <DeploymentForm v-else-if="active === 'deploy' && selected" :server="selected" @deployed="refreshKey++; active = 'nginx'" />
       </el-main>
     </el-container>
+    <OnboardingGuide v-model="guideVisible" @completed="completeGuide" />
   </el-container>
 </template>

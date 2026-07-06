@@ -2,6 +2,8 @@
 
 A single-binary Nginx server and deployment manager. On Windows, double-clicking the executable opens its embedded visual UI in a dedicated native WebView2 window without opening a browser or console window. The Go process embeds the Vue UI, stores server metadata in SQLite, encrypts SSH passwords with AES-256-GCM, and maintains SSH/SFTP sessions in memory.
 
+Product-oriented Chinese instructions: [INSTRUCTION_MANUAL.md](INSTRUCTION_MANUAL.md).
+
 ## Project structure
 
 ```text
