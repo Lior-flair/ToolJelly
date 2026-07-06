@@ -13,7 +13,7 @@ const messages = {
       activeSession: 'Active SSH session', workspace: 'Workspace'
     },
     guide: {
-      open: 'Getting started', dialogTitle: 'Welcome to Zero DevOps', manualTitle: 'Complete operation manual', previous: 'Back', next: 'Next', finish: 'Start using', skip: 'Skip guide',
+      open: 'Getting started', dialogTitle: 'Welcome to Zero DevOps', manualTitle: 'Complete operation manual', manualContents: 'Contents', previous: 'Back', next: 'Next', finish: 'Start using', skip: 'Skip guide',
       welcome: {
         title: 'Manage websites without memorizing commands',
         text: 'This application brings server websites, releases, and configuration checks into one visual workspace.',
@@ -138,7 +138,7 @@ const messages = {
       activeSession: '当前 SSH 会话', workspace: '工作区'
     },
     guide: {
-      open: '新手引导', dialogTitle: '欢迎使用 Zero DevOps', manualTitle: '完整操作手册', previous: '上一步', next: '下一步', finish: '开始使用', skip: '跳过引导',
+      open: '新手引导', dialogTitle: '欢迎使用 Zero DevOps', manualTitle: '完整操作手册', manualContents: '目录', previous: '上一步', next: '下一步', finish: '开始使用', skip: '跳过引导',
       welcome: {
         title: '不记命令，也能管理网站',
         text: '这个软件把服务器上的网站、版本发布和配置检查集中到了一个可视化工作台中。',

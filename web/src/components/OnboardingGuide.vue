@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import manualText from '../../../INSTRUCTION_MANUAL.md?raw'
 
 const manualOpen = ref(false)
+const manualReader = ref<HTMLElement>()
 
 function escapeHTML(value: string) {
   return value.replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!)
@@ -18,6 +19,7 @@ function renderMarkdown(source: string) {
   let code: string[] | undefined
   let list: 'ul' | 'ol' | undefined
   let paragraph: string[] = []
+  let headingIndex = 0
   const closeList = () => { if (list) html.push(`</${list}>`); list = undefined }
   const closeParagraph = () => {
     if (paragraph.length) html.push(`<p>${inlineMarkdown(paragraph.join(' '))}</p>`)
@@ -35,7 +37,7 @@ function renderMarkdown(source: string) {
     if (heading) {
       closeParagraph(); closeList()
       const level = Math.min(4, heading[1].length)
-      html.push(`<h${level}>${inlineMarkdown(heading[2])}</h${level}>`)
+      html.push(`<h${level} id="manual-section-${headingIndex++}">${inlineMarkdown(heading[2])}</h${level}>`)
       continue
     }
     if (line.startsWith('> ')) {
@@ -59,9 +61,16 @@ function renderMarkdown(source: string) {
   return html.join('')
 }
 const manualHTML = renderMarkdown(manualText)
+const manualOutline = manualText.split(/\r?\n/).flatMap(line => {
+  const heading = line.match(/^(#{1,3})\s+(.+)$/)
+  return heading ? [{ level: heading[1].length, title: heading[2] }] : []
+}).map((item, index) => ({ ...item, id: `manual-section-${index}` }))
 
 function openManual() {
   manualOpen.value = true
+}
+function scrollToSection(id: string) {
+  manualReader.value?.querySelector<HTMLElement>(`#${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 </script>
 
@@ -116,7 +125,13 @@ function openManual() {
     <button class="manual-link" @click="openManual">查看完整操作手册 <span>INSTRUCTION_MANUAL.md ↗</span></button>
 
     <el-dialog v-model="manualOpen" :title="$t('guide.manualTitle')" width="min(920px, 92vw)" class="manual-dialog">
-      <article class="manual-reader" v-html="manualHTML"></article>
+      <div class="manual-layout">
+        <nav class="manual-outline" :aria-label="$t('guide.manualContents')">
+          <strong>{{ $t('guide.manualContents') }}</strong>
+          <button v-for="item in manualOutline" :key="item.id" :class="`level-${item.level}`" @click="scrollToSection(item.id)">{{ item.title }}</button>
+        </nav>
+        <article ref="manualReader" class="manual-reader" v-html="manualHTML"></article>
+      </div>
     </el-dialog>
   </section>
 </template>
