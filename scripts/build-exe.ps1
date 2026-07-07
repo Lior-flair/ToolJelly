@@ -6,6 +6,7 @@ $output = Join-Path $root "bin\zero-devops-shell.exe"
 $nodeVersion = "v22.20.0"
 $nodeArchiveName = "node-$nodeVersion-win-x64.zip"
 $nodeRuntime = Join-Path $root "internal\api\runtime\node-win-x64.zip"
+$resourceScript = Join-Path $PSScriptRoot "generate-windows-resources.ps1"
 
 function Invoke-Checked {
     param(
@@ -37,6 +38,8 @@ if (-not (Test-Path $nodeRuntime)) {
     Copy-Item -LiteralPath $downloadedArchive -Destination $nodeRuntime
     Remove-Item -LiteralPath $downloadedArchive, $checksums -Force
 }
+
+& $resourceScript
 
 Push-Location $web
 try {
