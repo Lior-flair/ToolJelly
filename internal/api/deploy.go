@@ -1,12 +1,15 @@
 package api
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +29,113 @@ type deploymentInput struct {
 	Root    string      `json:"root"`
 	Proxies []proxyRule `json:"proxies"`
 	Mode    string      `json:"mode"`
+}
+
+type deploymentSuggestionInput struct {
+	ReferencePort int    `json:"referencePort"`
+	ReferenceRoot string `json:"referenceRoot"`
+	SiteName      string `json:"siteName"`
+}
+
+var siteNameRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{1,31}$`)
+
+func (a *API) suggestDeployment(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	var input deploymentSuggestionInput
+	if err := c.ShouldBindJSON(&input); err != nil || input.ReferencePort < 1 || input.ReferencePort > 65535 || !safeRoot(input.ReferenceRoot) || !siteNameRE.MatchString(input.SiteName) {
+		fail(c, http.StatusBadRequest, "select a reference website and enter a 2-32 character English site name")
+		return
+	}
+
+	blocks, err := a.scanAndSyncNginx(id)
+	if err != nil {
+		fail(c, http.StatusBadGateway, err.Error())
+		return
+	}
+	used := make(map[int]bool, len(blocks))
+	for _, block := range blocks {
+		if block.ListenPort > 0 {
+			used[block.ListenPort] = true
+		}
+	}
+
+	firewallKind, firewallEnabled := a.remoteFirewallState(id)
+	port := 0
+	portAllowed := !firewallEnabled
+	for distance := 1; distance <= 100 && port == 0; distance++ {
+		for _, candidate := range []int{input.ReferencePort + distance, input.ReferencePort - distance} {
+			if candidate < 1 || candidate > 65535 || used[candidate] {
+				continue
+			}
+			allowed := !firewallEnabled || a.remoteFirewallAllows(id, firewallKind, candidate)
+			if allowed {
+				port, portAllowed = candidate, allowed
+				break
+			}
+		}
+	}
+	if port == 0 {
+		message := "no nearby unused port was found"
+		if firewallEnabled {
+			message = "no nearby unused port is currently allowed by the active firewall"
+		}
+		fail(c, http.StatusConflict, message)
+		return
+	}
+
+	parent := path.Dir(strings.TrimRight(input.ReferenceRoot, "/"))
+	if parent == "." || parent == "/" {
+		fail(c, http.StatusBadRequest, "the reference website root must have a reusable parent directory")
+		return
+	}
+	baseName := strings.ToLower(input.SiteName)
+	root := path.Join(parent, baseName)
+	renamed := false
+	for attempt := 0; attempt < 8; attempt++ {
+		output, runErr := a.SSH.Run(id, `if [ -e `+shellQuote(root)+` ]; then echo exists; else echo available; fi`)
+		if runErr != nil {
+			fail(c, http.StatusBadGateway, "could not inspect the destination directory")
+			return
+		}
+		if strings.TrimSpace(string(output)) == "available" {
+			c.JSON(http.StatusOK, gin.H{
+				"port": port, "root": root, "renamed": renamed,
+				"firewallEnabled": firewallEnabled, "firewallKind": firewallKind, "portAllowed": portAllowed,
+			})
+			return
+		}
+		suffix := make([]byte, 2)
+		if _, err := rand.Read(suffix); err != nil {
+			fail(c, http.StatusInternalServerError, "could not generate a unique site directory")
+			return
+		}
+		root = path.Join(parent, baseName+"-"+hex.EncodeToString(suffix))
+		renamed = true
+	}
+	fail(c, http.StatusConflict, "could not find a unique destination directory")
+}
+
+func (a *API) remoteFirewallState(id uint) (string, bool) {
+	output, _ := a.SSH.Run(id, `if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -qi '^Status: active'; then echo ufw; elif command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state 2>/dev/null | grep -qi running; then echo firewalld; else echo inactive; fi`)
+	kind := strings.TrimSpace(string(output))
+	return kind, kind == "ufw" || kind == "firewalld"
+}
+
+func (a *API) remoteFirewallAllows(id uint, kind string, port int) bool {
+	var command string
+	switch kind {
+	case "ufw":
+		command = fmt.Sprintf(`ufw status 2>/dev/null | grep -Eq '^[[:space:]]*%d(/tcp)?([[:space:]]|$).*ALLOW'`, port)
+	case "firewalld":
+		command = fmt.Sprintf(`firewall-cmd --quiet --query-port=%d/tcp`, port)
+	default:
+		return true
+	}
+	_, err := a.SSH.Run(id, command)
+	return err == nil
 }
 
 func (a *API) validateDeployment(c *gin.Context) {
@@ -50,6 +160,7 @@ func (a *API) deploy(c *gin.Context) {
 	}
 	port, _ := strconv.Atoi(c.PostForm("port"))
 	root, mode := c.PostForm("root"), c.DefaultPostForm("mode", "create")
+	var template *nginx.ServerBlock
 	if (mode != "create" && mode != "replace") || (mode == "create" && (port < 1 || port > 65535 || !safeRoot(root))) {
 		fail(c, http.StatusBadRequest, "invalid deployment parameters")
 		return
@@ -81,6 +192,30 @@ func (a *API) deploy(c *gin.Context) {
 		}
 	}
 	if mode == "create" {
+		templateFile := c.PostForm("templateFile")
+		templateIndex, indexErr := strconv.Atoi(c.PostForm("templateIndex"))
+		if templateFile == "" || templateIndex < 0 || indexErr != nil {
+			fail(c, http.StatusBadRequest, "an existing Nginx website must be selected as the template")
+			return
+		}
+		files, scanErr := a.scanNginx(id)
+		if scanErr != nil {
+			fail(c, http.StatusBadGateway, scanErr.Error())
+			return
+		}
+		for _, file := range files {
+			for _, block := range nginx.Parse(file.Path, file.Content) {
+				if block.File == templateFile && block.Index == templateIndex && safeRoot(block.RootPath) {
+					copy := block
+					template = &copy
+					break
+				}
+			}
+		}
+		if template == nil {
+			fail(c, http.StatusConflict, "the selected template website no longer exists")
+			return
+		}
 		check, _ := a.SSH.Run(id, fmt.Sprintf(`nginx -T 2>/dev/null | grep -Eq '^[[:space:]]*listen[[:space:]]+%d([[:space:];]|$)' && echo used || true`, port))
 		if strings.TrimSpace(string(check)) == "used" {
 			fail(c, http.StatusConflict, "port is already configured")
@@ -226,16 +361,11 @@ cp -a ` + shellQuote(workspace) + `/. ` + shellQuote(root) + `/`
 	}
 	emit("publish", "done", "Final artifacts published")
 	if mode == "create" {
-		proxies := c.PostFormArray("proxyPath")
-		targets := c.PostFormArray("proxyTarget")
-		var locations strings.Builder
-		for i := range proxies {
-			if i >= len(targets) || !strings.HasPrefix(proxies[i], "/") || strings.ContainsAny(targets[i], "\r\n{};") {
-				continue
-			}
-			fmt.Fprintf(&locations, "  location %s { proxy_pass %s; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; }\n", proxies[i], targets[i])
+		conf, cloneErr := cloneServerBlock(template.Raw, port, root)
+		if cloneErr != nil {
+			failStream("nginx", cloneErr)
+			return
 		}
-		conf := fmt.Sprintf("server {\n  listen %d;\n  root %s;\n  index index.html;\n%s  location / { try_files $uri $uri/ /index.html; }\n}\n", port, root, locations.String())
 		confPath := fmt.Sprintf("/etc/nginx/conf.d/zero-devops-%d.conf", port)
 		command := "printf %s " + shellQuote(conf) + " > " + shellQuote(confPath)
 		if output, err := a.SSH.Run(id, command); err != nil {
@@ -251,6 +381,57 @@ cp -a ` + shellQuote(workspace) + `/. ` + shellQuote(root) + `/`
 		emit("nginx", "done", strings.TrimSpace(testOutput+" "+reloadOutput))
 	}
 	emit("complete", "done", "Deployment completed")
+}
+
+var (
+	listenDirectiveRE = regexp.MustCompile(`(?m)^(\s*listen\s+)([^;]+)(;)`)
+	rootDirectiveRE   = regexp.MustCompile(`(?m)^(\s*root\s+)([^;]+)(;)`)
+)
+
+func cloneServerBlock(raw string, port int, root string) (string, error) {
+	listenChanged := false
+	rootChanged := false
+	cloned := listenDirectiveRE.ReplaceAllStringFunc(raw, func(line string) string {
+		parts := listenDirectiveRE.FindStringSubmatch(line)
+		if len(parts) != 4 {
+			return line
+		}
+		fields := strings.Fields(parts[2])
+		if len(fields) == 0 {
+			return line
+		}
+		fields[0] = replaceListenPort(fields[0], port)
+		listenChanged = true
+		return parts[1] + strings.Join(fields, " ") + parts[3]
+	})
+	cloned = rootDirectiveRE.ReplaceAllStringFunc(cloned, func(line string) string {
+		if rootChanged {
+			return line
+		}
+		parts := rootDirectiveRE.FindStringSubmatch(line)
+		if len(parts) != 4 {
+			return line
+		}
+		rootChanged = true
+		return parts[1] + root + parts[3]
+	})
+	if !listenChanged || !rootChanged {
+		return "", errors.New("the template website must contain listen and root directives")
+	}
+	return cloned, nil
+}
+
+func replaceListenPort(address string, port int) string {
+	replacement := strconv.Itoa(port)
+	if strings.HasPrefix(address, "[") {
+		if separator := strings.LastIndex(address, "]:"); separator >= 0 {
+			return address[:separator+2] + replacement
+		}
+	}
+	if separator := strings.LastIndex(address, ":"); separator >= 0 {
+		return address[:separator+1] + replacement
+	}
+	return replacement
 }
 
 func safeRelativeArtifactPath(value string) (string, error) {

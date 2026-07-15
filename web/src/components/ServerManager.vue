@@ -1,0 +1,126 @@
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+import { message, Modal } from 'ant-design-vue'
+import {
+  CheckCircleFilled,
+  DeleteOutlined,
+  PlusOutlined,
+  SafetyCertificateOutlined,
+} from '@ant-design/icons-vue'
+import { api, messageOf } from '../api'
+import type { Server } from '../types'
+
+const props = defineProps<{ open: boolean; servers: Server[]; connectedId?: number }>()
+const emit = defineEmits<{
+  'update:open': [value: boolean]
+  connected: [server: Server]
+  'servers-changed': []
+}>()
+
+const form = reactive({ name: '', ip: '', port: 22, username: 'root', password: '' })
+const showAdd = ref(false)
+const saving = ref(false)
+const connectingId = ref<number>()
+const validIP = computed(() => /^(?:\d{1,3}\.){3}\d{1,3}$/.test(form.ip.trim()))
+const canSave = computed(() => validIP.value && form.port > 0 && form.port <= 65535 && !!form.username.trim() && !!form.password)
+
+watch(() => props.open, open => {
+  if (open && props.servers.length === 0) showAdd.value = true
+})
+
+async function createServer() {
+  if (!canSave.value) {
+    message.warning('请完整填写有效的服务器信息')
+    return
+  }
+  saving.value = true
+  try {
+    const { data } = await api.post('/servers', form)
+    Object.assign(form, { name: '', ip: '', port: 22, username: 'root', password: '' })
+    showAdd.value = false
+    emit('servers-changed')
+    message.success('服务器已安全保存')
+    await connect(data)
+  } catch (error) {
+    message.error(messageOf(error))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function connect(server: Server) {
+  connectingId.value = server.id
+  try {
+    const { data } = await api.post(`/servers/${server.id}/connect`)
+    emit('connected', server)
+    emit('update:open', false)
+    if (data.syncError) message.warning(`已连接，但网站扫描失败：${data.syncError}`)
+    else message.success(`已连接，并发现 ${data.syncedServices || 0} 个网站`)
+  } catch (error) {
+    message.error(messageOf(error))
+  } finally {
+    connectingId.value = undefined
+  }
+}
+
+function remove(server: Server) {
+  Modal.confirm({
+    title: `删除“${server.name || server.ip}”？`,
+    content: '只会删除本机保存的连接信息，不会影响远程服务器。',
+    okText: '删除',
+    okType: 'danger',
+    cancelText: '取消',
+    async onOk() {
+      await api.delete(`/servers/${server.id}`)
+      emit('servers-changed')
+      message.success('连接信息已删除')
+    },
+  })
+}
+</script>
+
+<template>
+  <a-drawer
+    :open="open"
+    title="连接网站服务器"
+    placement="right"
+    :width="480"
+    class="server-drawer"
+    @close="emit('update:open', false)"
+  >
+    <div class="drawer-intro">
+      <SafetyCertificateOutlined />
+      <p><strong>凭据仅保存在本机</strong><span>密码使用 AES-256-GCM 加密，不会在界面中再次显示。</span></p>
+    </div>
+
+    <div v-if="servers.length" class="saved-servers">
+      <div class="section-heading"><span>已保存的服务器</span><a-button type="link" @click="showAdd = !showAdd"><PlusOutlined />添加</a-button></div>
+      <article v-for="server in servers" :key="server.id" class="server-item" :class="{ connected: connectedId === server.id }">
+        <div class="server-avatar">{{ (server.name || server.ip).slice(0, 1).toUpperCase() }}</div>
+        <div class="server-meta">
+          <strong>{{ server.name || '未命名服务器' }} <CheckCircleFilled v-if="connectedId === server.id" /></strong>
+          <span>{{ server.username }}@{{ server.ip }}:{{ server.port }}</span>
+        </div>
+        <a-button v-if="connectedId !== server.id" type="primary" ghost :loading="connectingId === server.id" @click="connect(server)">连接</a-button>
+        <span v-else class="connected-label">已连接</span>
+        <a-button type="text" danger aria-label="删除服务器" @click="remove(server)"><DeleteOutlined /></a-button>
+      </article>
+    </div>
+
+    <a-form v-if="showAdd || !servers.length" layout="vertical" class="server-form" @submit.prevent="createServer">
+      <div class="section-heading"><span>{{ servers.length ? '添加另一台服务器' : '添加第一台服务器' }}</span></div>
+      <a-form-item label="备注名称（可选）"><a-input v-model:value="form.name" placeholder="例如：公司生产服务器" /></a-form-item>
+      <a-form-item label="服务器 IP 地址" :validate-status="form.ip && !validIP ? 'error' : ''" :help="form.ip && !validIP ? '请输入正确的 IPv4 地址' : ''">
+        <a-input v-model:value="form.ip" inputmode="decimal" placeholder="例如：192.168.1.10" />
+      </a-form-item>
+      <div class="form-pair">
+        <a-form-item label="登录账号"><a-input v-model:value="form.username" autocomplete="username" /></a-form-item>
+        <a-form-item label="SSH 端口"><a-input-number v-model:value="form.port" :min="1" :max="65535" /></a-form-item>
+      </div>
+      <a-form-item label="登录密码" extra="保存后将加密，界面不会回显">
+        <a-input-password v-model:value="form.password" autocomplete="current-password" placeholder="输入服务器密码" />
+      </a-form-item>
+      <a-button type="primary" html-type="submit" block size="large" :disabled="!canSave" :loading="saving">保存并连接</a-button>
+    </a-form>
+  </a-drawer>
+</template>

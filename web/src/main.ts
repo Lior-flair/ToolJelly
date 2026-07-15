@@ -1,8 +1,39 @@
 import { createApp } from 'vue'
-import ElementPlus from 'element-plus'
-import 'element-plus/dist/index.css'
+import {
+  Alert,
+  Button,
+  Collapse,
+  ConfigProvider,
+  Drawer,
+  Empty,
+  Form,
+  Input,
+  InputNumber,
+  Popover,
+  Progress,
+  Skeleton,
+  Steps,
+} from 'ant-design-vue'
+import 'ant-design-vue/dist/reset.css'
 import './style.css'
 import App from './App.vue'
-import { i18n } from './i18n'
 
-createApp(App).use(ElementPlus).use(i18n).mount('#app')
+const app = createApp(App)
+
+;[
+  Alert,
+  Button,
+  Collapse,
+  ConfigProvider,
+  Drawer,
+  Empty,
+  Form,
+  Input,
+  InputNumber,
+  Popover,
+  Progress,
+  Skeleton,
+  Steps,
+].forEach(component => app.use(component))
+
+app.mount('#app')

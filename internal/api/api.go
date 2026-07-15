@@ -70,6 +70,7 @@ func (a *API) Router() *gin.Engine {
 	api.POST("/servers/:id/nginx/check", a.checkNginx)
 	api.POST("/servers/:id/nginx/reload", a.reloadNginx)
 	api.POST("/servers/:id/deploy/validate", a.validateDeployment)
+	api.POST("/servers/:id/deploy/suggest", a.suggestDeployment)
 	api.POST("/servers/:id/deploy/uploads", a.startUpload)
 	api.POST("/servers/:id/deploy/uploads/:uploadId/files", a.uploadFile)
 	api.POST("/servers/:id/deploy", a.deploy)
