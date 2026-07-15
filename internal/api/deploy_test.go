@@ -3,6 +3,8 @@ package api
 import (
 	"strings"
 	"testing"
+
+	"zero-devops-shell/internal/nginx"
 )
 
 func TestSafeRelativeArtifactPath(t *testing.T) {
@@ -35,5 +37,32 @@ func TestCloneServerBlock(t *testing.T) {
 		if !strings.Contains(cloned, expected) {
 			t.Fatalf("cloned block is missing %q: %s", expected, cloned)
 		}
+	}
+}
+
+func TestDeploymentConfigCandidatesPrefersTemplateInclude(t *testing.T) {
+	files := []nginx.ConfigFile{
+		{Path: "/etc/nginx/nginx.conf", Content: "http { include conf.d/*.conf; include /www/server/panel/vhost/nginx/*.conf; }"},
+		{Path: "/etc/nginx/conf.d/default.conf", Content: "server {}"},
+		{Path: "/www/server/panel/vhost/nginx/example.conf", Content: "server {}"},
+	}
+	candidates := deploymentConfigCandidates("/www/server/panel/vhost/nginx/example.conf", files, 7051)
+	want := "/www/server/panel/vhost/nginx/zero-devops-7051.conf"
+	if len(candidates) < 2 || candidates[0] != want {
+		t.Fatalf("deploymentConfigCandidates() = %#v; first candidate should be %q", candidates, want)
+	}
+	if candidates[1] != "/etc/nginx/conf.d/zero-devops-7051.conf" {
+		t.Fatalf("relative fallback include was not resolved: %#v", candidates)
+	}
+}
+
+func TestDeploymentConfigCandidatesSupportsSitesEnabledWildcard(t *testing.T) {
+	files := []nginx.ConfigFile{
+		{Path: "/etc/nginx/nginx.conf", Content: "include /etc/nginx/sites-enabled/*;"},
+		{Path: "/etc/nginx/sites-enabled/example", Content: "server {}"},
+	}
+	candidates := deploymentConfigCandidates("/etc/nginx/sites-enabled/example", files, 8081)
+	if len(candidates) != 1 || candidates[0] != "/etc/nginx/sites-enabled/zero-devops-8081.conf" {
+		t.Fatalf("unexpected sites-enabled candidate: %#v", candidates)
 	}
 }

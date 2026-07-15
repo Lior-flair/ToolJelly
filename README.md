@@ -69,7 +69,7 @@ On Windows, double-click `bin/zero-devops-shell.exe`; its dedicated application 
 
 ## Remote host requirements
 
-The SSH account needs SFTP access and permission to read Nginx files, write `/etc/nginx/conf.d` and deployment roots, and reload Nginx. The remote host does **not** need Node.js, npm, NVM, unzip, or any build software. ZIP extraction and npm builds run only in an isolated Windows temporary task directory. The application uses a valid local system Node.js/npm first; otherwise it extracts the portable Node.js runtime bundled in the executable into that same task directory. npm cache, prefix, TEMP, source, runtime, and output all remain under the task directory and are removed together after deployment.
+The SSH account needs SFTP access and permission to read Nginx files, write the active wildcard `include` directory discovered from `nginx -T`, write deployment roots, and reload Nginx. New website configuration is written beside its template when that directory is covered by an active include pattern; other active include directories are used as fallbacks. The remote host does **not** need Node.js, npm, NVM, unzip, or any build software. ZIP extraction and npm builds run only in an isolated Windows temporary task directory. The application uses a valid local system Node.js/npm first; otherwise it extracts the portable Node.js runtime bundled in the executable into that same task directory. npm cache, prefix, TEMP, source, runtime, and output all remain under the task directory and are removed together after deployment.
 
 ### ZIP upload and deployment workflow
 

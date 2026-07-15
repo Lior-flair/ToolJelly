@@ -3,7 +3,6 @@ package api
 import (
 	"bytes"
 	"fmt"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -25,7 +24,7 @@ func (a *API) exportServers(c *gin.Context) {
 	defer book.Close()
 	sheet := "Servers"
 	_ = book.SetSheetName("Sheet1", sheet)
-	_ = book.SetSheetRow(sheet, "A1", &[]any{"Name", "IP", "Port", "Username", "EncryptedPassword"})
+	_ = book.SetSheetRow(sheet, "A1", &[]any{"Name", "Address", "Port", "Username", "EncryptedPassword"})
 	for i, server := range servers {
 		_ = book.SetSheetRow(sheet, fmt.Sprintf("A%d", i+2), &[]any{server.Name, server.IP, server.Port, server.Username, server.EncryptedPassword})
 	}
@@ -79,7 +78,8 @@ func (a *API) importServers(c *gin.Context) {
 			offset = 1
 		}
 		port, portErr := strconv.Atoi(strings.TrimSpace(row[offset+1]))
-		if net.ParseIP(strings.TrimSpace(row[offset])) == nil || portErr != nil || port < 1 || port > 65535 || row[offset+2] == "" || row[passwordColumn] == "" {
+		address, addressErr := normalizeServerAddress(row[offset])
+		if addressErr != nil || portErr != nil || port < 1 || port > 65535 || row[offset+2] == "" || row[passwordColumn] == "" {
 			skipped++
 			continue
 		}
@@ -98,7 +98,7 @@ func (a *API) importServers(c *gin.Context) {
 				continue
 			}
 		}
-		server := model.Server{Name: name, IP: strings.TrimSpace(row[offset]), Port: port, Username: strings.TrimSpace(row[offset+2]), EncryptedPassword: encrypted}
+		server := model.Server{Name: name, IP: address, Port: port, Username: strings.TrimSpace(row[offset+2]), EncryptedPassword: encrypted}
 		result := a.DB.Clauses(clause.OnConflict{DoNothing: true}).Create(&server)
 		if result.Error != nil || result.RowsAffected == 0 {
 			skipped++

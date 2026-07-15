@@ -161,6 +161,7 @@ func (a *API) deploy(c *gin.Context) {
 	port, _ := strconv.Atoi(c.PostForm("port"))
 	root, mode := c.PostForm("root"), c.DefaultPostForm("mode", "create")
 	var template *nginx.ServerBlock
+	var configCandidates []string
 	if (mode != "create" && mode != "replace") || (mode == "create" && (port < 1 || port > 65535 || !safeRoot(root))) {
 		fail(c, http.StatusBadRequest, "invalid deployment parameters")
 		return
@@ -214,6 +215,11 @@ func (a *API) deploy(c *gin.Context) {
 		}
 		if template == nil {
 			fail(c, http.StatusConflict, "the selected template website no longer exists")
+			return
+		}
+		configCandidates = deploymentConfigCandidates(template.File, files, port)
+		if len(configCandidates) == 0 {
+			fail(c, http.StatusConflict, "no active wildcard Nginx include directory was found for the new website configuration")
 			return
 		}
 		check, _ := a.SSH.Run(id, fmt.Sprintf(`nginx -T 2>/dev/null | grep -Eq '^[[:space:]]*listen[[:space:]]+%d([[:space:];]|$)' && echo used || true`, port))
@@ -366,10 +372,9 @@ cp -a ` + shellQuote(workspace) + `/. ` + shellQuote(root) + `/`
 			failStream("nginx", cloneErr)
 			return
 		}
-		confPath := fmt.Sprintf("/etc/nginx/conf.d/zero-devops-%d.conf", port)
-		command := "printf %s " + shellQuote(conf) + " > " + shellQuote(confPath)
-		if output, err := a.SSH.Run(id, command); err != nil {
-			failStream("nginx", fmt.Errorf("nginx update failed: %v: %s", err, output))
+		confPath, writeErr := a.writeDeploymentConfig(id, configCandidates, conf)
+		if writeErr != nil {
+			failStream("nginx", writeErr)
 			return
 		}
 		testOutput, reloadOutput, validationErr := a.validateAndReload(id)
@@ -381,6 +386,91 @@ cp -a ` + shellQuote(workspace) + `/. ` + shellQuote(root) + `/`
 		emit("nginx", "done", strings.TrimSpace(testOutput+" "+reloadOutput))
 	}
 	emit("complete", "done", "Deployment completed")
+}
+
+var includeDirectiveRE = regexp.MustCompile(`(?m)\binclude\s+([^;{}]+);`)
+
+func deploymentConfigCandidates(templateFile string, files []nginx.ConfigFile, port int) []string {
+	if !path.IsAbs(templateFile) || len(files) == 0 {
+		return nil
+	}
+	configRoot := path.Dir(files[0].Path)
+	preferred := make([]string, 0)
+	fallback := make([]string, 0)
+	seen := make(map[string]bool)
+	for _, file := range files {
+		content := stripNginxLineComments(file.Content)
+		for _, match := range includeDirectiveRE.FindAllStringSubmatch(content, -1) {
+			if len(match) < 2 {
+				continue
+			}
+			pattern := strings.Trim(strings.TrimSpace(match[1]), `"'`)
+			if pattern == "" || strings.Contains(pattern, "$") || !strings.ContainsAny(pattern, "*?[") {
+				continue
+			}
+			if !path.IsAbs(pattern) {
+				pattern = path.Join(configRoot, pattern)
+			}
+			candidate := configPathForPattern(pattern, port)
+			if candidate == "" || seen[candidate] {
+				continue
+			}
+			seen[candidate] = true
+			if matched, _ := path.Match(pattern, templateFile); matched {
+				preferred = append(preferred, candidate)
+			} else {
+				fallback = append(fallback, candidate)
+			}
+		}
+	}
+	return append(preferred, fallback...)
+}
+
+func configPathForPattern(pattern string, port int) string {
+	directory, filePattern := path.Dir(pattern), path.Base(pattern)
+	base := fmt.Sprintf("zero-devops-%d", port)
+	names := []string{
+		base + ".conf",
+		base,
+		strings.NewReplacer("*", base, "?", "x").Replace(filePattern),
+	}
+	for _, name := range names {
+		candidate := path.Join(directory, name)
+		if matched, err := path.Match(pattern, candidate); err == nil && matched {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func stripNginxLineComments(source string) string {
+	lines := strings.Split(source, "\n")
+	for index, line := range lines {
+		if comment := strings.Index(line, "#"); comment >= 0 {
+			lines[index] = line[:comment]
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func (a *API) writeDeploymentConfig(id uint, candidates []string, content string) (string, error) {
+	attempts := make([]string, 0, len(candidates))
+	for _, configPath := range candidates {
+		directory := path.Dir(configPath)
+		command := `if [ ! -d ` + shellQuote(directory) + ` ]; then echo 'include directory does not exist' >&2; exit 44; fi
+if [ -e ` + shellQuote(configPath) + ` ]; then echo 'configuration file already exists' >&2; exit 45; fi
+printf %s ` + shellQuote(content) + ` > ` + shellQuote(configPath)
+		output, err := a.SSH.Run(id, command)
+		if err == nil {
+			return configPath, nil
+		}
+		message := strings.TrimSpace(string(output))
+		if message == "" {
+			message = err.Error()
+		}
+		attempts = append(attempts, fmt.Sprintf("%s: %s", configPath, message))
+	}
+	return "", fmt.Errorf("nginx update failed; none of the active include paths was writable (%s)", strings.Join(attempts, "; "))
 }
 
 var (

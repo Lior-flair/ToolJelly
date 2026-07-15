@@ -9,10 +9,13 @@ import {
   Form,
   Input,
   InputNumber,
+  Modal,
   Popover,
   Progress,
   Skeleton,
   Steps,
+  Tabs,
+  Tooltip,
 } from 'ant-design-vue'
 import 'ant-design-vue/dist/reset.css'
 import './style.css'
@@ -30,10 +33,13 @@ const app = createApp(App)
   Form,
   Input,
   InputNumber,
+  Modal,
   Popover,
   Progress,
   Skeleton,
   Steps,
+  Tabs,
+  Tooltip,
 ].forEach(component => app.use(component))
 
 app.mount('#app')

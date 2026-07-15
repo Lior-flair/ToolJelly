@@ -13,10 +13,19 @@ export interface NginxBlock {
   listenPort: number
   rootPath: string
   hasProxy: boolean
+  proxyLocation?: string
+  proxyPass?: string
+  proxyLocations?: ProxyLocation[]
   raw: string
   htmlProject: boolean
   projectTitle?: string
   titlePath?: string
+}
+
+export interface ProxyLocation {
+  location: string
+  proxyPass: string
+  raw: string
 }
 
 export interface NginxConfigFile {

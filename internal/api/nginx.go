@@ -8,7 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"path/filepath"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -186,8 +187,7 @@ func (a *API) checkNginx(c *gin.Context) {
 	}
 	output, err := a.SSH.Run(id, "nginx -t 2>&1")
 	text := strings.TrimSpace(string(output))
-	lower := strings.ToLower(text)
-	success := err == nil && (strings.Contains(lower, "successful") || strings.Contains(lower, "syntax is ok"))
+	success := nginxTestSucceeded(text, err)
 	if !success {
 		a.invalidateCheck(id)
 		c.JSON(http.StatusOK, gin.H{"success": false, "output": text})
@@ -356,14 +356,128 @@ type nginxFileUpdate struct {
 	Content string `json:"content"`
 }
 
+type proxyLocationUpdate struct {
+	File        string `json:"file" binding:"required"`
+	Index       int    `json:"index" binding:"min=0"`
+	OldLocation string `json:"oldLocation"`
+	Location    string `json:"location" binding:"required"`
+	Upstream    string `json:"upstream" binding:"required"`
+	Content     string `json:"content"`
+}
+
+type nginxServerBlockUpdate struct {
+	File    string `json:"file" binding:"required"`
+	Index   int    `json:"index" binding:"min=0"`
+	Content string `json:"content" binding:"required"`
+}
+
+var proxyLocationPathRE = regexp.MustCompile(`^/[A-Za-z0-9._~/-]*$`)
+
+func validProxyTarget(value string) bool {
+	value = strings.TrimSpace(value)
+	if strings.ContainsAny(value, "$;{} \t\r\n") {
+		return false
+	}
+	parsed, err := url.ParseRequestURI(value)
+	return err == nil && parsed.Host != "" && parsed.User == nil && (parsed.Scheme == "http" || parsed.Scheme == "https")
+}
+
+func (a *API) updateProxyLocation(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	var input proxyLocationUpdate
+	if err := c.ShouldBindJSON(&input); err != nil || !proxyLocationPathRE.MatchString(input.Location) || !validProxyTarget(input.Upstream) || len(input.Content) > 512*1024 || strings.ContainsRune(input.Content, '\x00') {
+		fail(c, http.StatusBadRequest, "a valid location path and HTTP(S) proxy target are required")
+		return
+	}
+	files, err := a.scanNginx(id)
+	if err != nil {
+		fail(c, http.StatusBadGateway, err.Error())
+		return
+	}
+	for _, file := range files {
+		if file.Path != input.File {
+			continue
+		}
+		blocks := nginx.Parse(file.Path, file.Content)
+		if input.Index < 0 || input.Index >= len(blocks) {
+			break
+		}
+		updatedBlock, updateErr := nginx.UpsertProxyLocationContent(blocks[input.Index].Raw, input.OldLocation, input.Location, input.Upstream, input.Content)
+		if updateErr != nil {
+			fail(c, http.StatusConflict, updateErr.Error())
+			return
+		}
+		updatedFile, replaceErr := nginx.ReplaceServerBlock(file.Content, input.Index, updatedBlock)
+		if replaceErr != nil {
+			fail(c, http.StatusConflict, replaceErr.Error())
+			return
+		}
+		if replaceErr = a.replaceNginxFile(id, input.File, updatedFile); replaceErr != nil {
+			fail(c, http.StatusBadGateway, replaceErr.Error())
+			return
+		}
+		a.invalidateCheck(id)
+		c.JSON(http.StatusOK, gin.H{"updated": true})
+		return
+	}
+	fail(c, http.StatusConflict, "the selected Nginx server block is no longer active")
+}
+
+func (a *API) saveNginxServerBlock(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	var input nginxServerBlockUpdate
+	if err := c.ShouldBindJSON(&input); err != nil || len(input.Content) > 1024*1024 || strings.ContainsRune(input.Content, '\x00') {
+		fail(c, http.StatusBadRequest, "valid server configuration is required")
+		return
+	}
+	parsed := nginx.Parse(input.File, input.Content)
+	if len(parsed) != 1 || strings.TrimSpace(parsed[0].Raw) != strings.TrimSpace(input.Content) {
+		fail(c, http.StatusBadRequest, "content must contain exactly one complete server block")
+		return
+	}
+	files, err := a.scanNginx(id)
+	if err != nil {
+		fail(c, http.StatusBadGateway, err.Error())
+		return
+	}
+	for _, file := range files {
+		if file.Path != input.File {
+			continue
+		}
+		blocks := nginx.Parse(file.Path, file.Content)
+		if input.Index < 0 || input.Index >= len(blocks) {
+			break
+		}
+		updatedFile, replaceErr := nginx.ReplaceServerBlock(file.Content, input.Index, strings.TrimSpace(input.Content))
+		if replaceErr != nil {
+			fail(c, http.StatusConflict, replaceErr.Error())
+			return
+		}
+		if replaceErr = a.replaceNginxFile(id, input.File, updatedFile); replaceErr != nil {
+			fail(c, http.StatusBadGateway, replaceErr.Error())
+			return
+		}
+		a.invalidateCheck(id)
+		c.JSON(http.StatusOK, gin.H{"saved": true})
+		return
+	}
+	fail(c, http.StatusConflict, "the selected Nginx server block is no longer active")
+}
+
 func (a *API) saveNginxFile(c *gin.Context) {
 	id, ok := idParam(c)
 	if !ok {
 		return
 	}
 	var input nginxFileUpdate
-	if err := c.ShouldBindJSON(&input); err != nil || filepath.Ext(input.Path) != ".conf" || strings.ContainsRune(input.Content, '\x00') {
-		fail(c, http.StatusBadRequest, "valid .conf path and content are required")
+	if err := c.ShouldBindJSON(&input); err != nil || strings.ContainsRune(input.Content, '\x00') || len(input.Content) > 4*1024*1024 {
+		fail(c, http.StatusBadRequest, "valid configuration path and content are required")
 		return
 	}
 	files, err := a.scanNginx(id)
@@ -382,29 +496,33 @@ func (a *API) saveNginxFile(c *gin.Context) {
 		fail(c, http.StatusForbidden, "only active Nginx source files can be edited")
 		return
 	}
-	temp := fmt.Sprintf("/tmp/zero-devops-nginx-%d-%d.conf", id, time.Now().UnixNano())
-	if err := a.SSH.Upload(id, temp, strings.NewReader(input.Content)); err != nil {
-		fail(c, http.StatusBadGateway, "could not upload configuration draft")
+	if err := a.replaceNginxFile(id, input.Path, input.Content); err != nil {
+		fail(c, http.StatusBadGateway, err.Error())
 		return
+	}
+	a.invalidateCheck(id)
+	c.JSON(http.StatusOK, gin.H{"saved": true})
+}
+
+func (a *API) replaceNginxFile(id uint, filePath string, content string) error {
+	temp := fmt.Sprintf("/tmp/zero-devops-nginx-%d-%d.conf", id, time.Now().UnixNano())
+	if err := a.SSH.Upload(id, temp, strings.NewReader(content)); err != nil {
+		return fmt.Errorf("could not upload configuration draft: %w", err)
 	}
 	defer a.SSH.Run(id, "rm -f -- "+shellQuote(temp))
 	backup := temp + ".backup"
-	replace := "cp -- " + shellQuote(input.Path) + " " + shellQuote(backup) + " && cat -- " + shellQuote(temp) + " > " + shellQuote(input.Path)
+	replace := "cp -- " + shellQuote(filePath) + " " + shellQuote(backup) + " && cat -- " + shellQuote(temp) + " > " + shellQuote(filePath)
 	if output, err := a.SSH.Run(id, replace); err != nil {
-		fail(c, http.StatusBadGateway, fmt.Sprintf("could not replace configuration: %v: %s", err, output))
-		return
+		return fmt.Errorf("could not replace configuration: %v: %s", err, output)
 	}
 	_, _ = a.SSH.Run(id, "rm -f -- "+shellQuote(backup))
-	a.invalidateCheck(id)
-	c.JSON(http.StatusOK, gin.H{"saved": true})
+	return nil
 }
 
 func (a *API) validateAndReload(id uint) (string, string, error) {
 	testRaw, testErr := a.SSH.Run(id, "nginx -t 2>&1")
 	testOutput := strings.TrimSpace(string(testRaw))
-	lower := strings.ToLower(testOutput)
-	explicitSuccess := strings.Contains(lower, "successful") || strings.Contains(lower, "syntax is ok")
-	if testErr != nil || !explicitSuccess {
+	if !nginxTestSucceeded(testOutput, testErr) {
 		return testOutput, "", fmt.Errorf("Nginx validation failed; reload was blocked")
 	}
 	reloadRaw, reloadErr := a.SSH.Run(id, "nginx -s reload 2>&1")
@@ -413,6 +531,11 @@ func (a *API) validateAndReload(id uint) (string, string, error) {
 		return testOutput, reloadOutput, fmt.Errorf("configuration is valid but Nginx reload failed")
 	}
 	return testOutput, reloadOutput, nil
+}
+
+func nginxTestSucceeded(output string, commandErr error) bool {
+	lower := strings.ToLower(output)
+	return commandErr == nil && strings.Contains(lower, "syntax is ok") && strings.Contains(lower, "successful")
 }
 
 func failWithOutput(c *gin.Context, err error, testOutput, reloadOutput string) {

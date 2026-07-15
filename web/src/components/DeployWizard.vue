@@ -6,6 +6,8 @@ import {
   CheckCircleFilled,
   CloudUploadOutlined,
   CodeOutlined,
+  CopyOutlined,
+  ExportOutlined,
   FileZipOutlined,
   FolderOpenOutlined,
   GlobalOutlined,
@@ -59,6 +61,7 @@ const stageStates = ref<Record<string, StageState>>({})
 const stageMessages = ref<Record<string, string>>({})
 const logs = ref<string[]>([])
 const deploymentError = ref('')
+const openingWebsite = ref(false)
 
 const isCreate = computed(() => props.mode === 'create')
 const selectedService = computed(() => services.value.find(item => serviceKey(item) === selectedKey.value))
@@ -85,6 +88,61 @@ const stageLabels: Record<string, string> = {
   complete: '发布完成',
 }
 const targetRoot = computed(() => isCreate.value ? suggestion.value?.root : selectedService.value?.rootPath)
+const publishedPort = computed(() => isCreate.value ? suggestion.value?.port : selectedService.value?.listenPort)
+const websiteURL = computed(() => {
+  const port = publishedPort.value
+  if (!port) return ''
+  const raw = selectedService.value?.raw || ''
+  const secure = port === 443 || /\blisten\b[^;]*\bssl\b/i.test(raw) || /\bssl_certificate\b/i.test(raw) || /\bssl\s+on\s*;/i.test(raw)
+  const protocol = secure ? 'https' : 'http'
+  const address = props.server.ip.trim().replace(/^\[|\]$/g, '')
+  const host = address.includes(':') ? `[${address}]` : address
+  const portSuffix = (protocol === 'http' && port === 80) || (protocol === 'https' && port === 443) ? '' : `:${port}`
+  return `${protocol}://${host}${portSuffix}/`
+})
+
+async function copyWebsiteURL() {
+  if (!websiteURL.value) return
+  try {
+    let copied = false
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(websiteURL.value)
+        copied = true
+      } catch {
+        // WebView permissions can deny the modern API; use selection copy below.
+      }
+    }
+    if (!copied) {
+      const textarea = document.createElement('textarea')
+      textarea.value = websiteURL.value
+      textarea.readOnly = true
+      textarea.style.position = 'fixed'
+      textarea.style.opacity = '0'
+      document.body.appendChild(textarea)
+      textarea.select()
+      copied = document.execCommand('copy')
+      textarea.remove()
+      if (!copied) throw new Error('clipboard unavailable')
+    }
+    message.success('访问链接已复制')
+  } catch {
+    message.error('复制失败，请手动选择链接复制')
+  }
+}
+
+async function openWebsite() {
+  if (!websiteURL.value || openingWebsite.value) return
+  openingWebsite.value = true
+  try {
+    await api.post('/system/open-url', { url: websiteURL.value })
+  } catch {
+    const opened = window.open(websiteURL.value, '_blank', 'noopener,noreferrer')
+    if (!opened) message.error('无法打开浏览器，请复制链接后手动访问')
+  } finally {
+    openingWebsite.value = false
+  }
+}
 
 function serviceKey(service: NginxBlock) {
   return `${service.file}::${service.index}`
@@ -355,9 +413,13 @@ onMounted(loadServices)
             @click="chooseService(service)"
           >
             <span class="site-symbol"><GlobalOutlined /></span>
-            <span class="site-copy"><strong>{{ serviceName(service) }}</strong><small>{{ service.rootPath.split('/').filter(Boolean).pop() }}</small></span>
+            <span class="site-copy">
+              <strong>{{ serviceName(service) }}</strong>
+              <span class="site-port">端口 {{ service.listenPort }}</span>
+            </span>
             <span v-if="service.hasProxy" class="site-tag">含接口转发</span>
             <CheckCircleFilled class="site-check" />
+            <span class="site-path" :title="service.rootPath"><FolderOpenOutlined /><span>{{ service.rootPath }}</span></span>
           </button>
         </div>
 
@@ -476,6 +538,19 @@ onMounted(loadServices)
         <div><dt>网站</dt><dd>{{ isCreate ? siteName : (selectedService && serviceName(selectedService)) }}</dd></div>
         <div><dt>发布目录</dt><dd>{{ targetRoot }}</dd></div>
       </dl>
+      <section class="website-access" aria-label="网站访问链接">
+        <span class="website-access-icon" aria-hidden="true"><GlobalOutlined /></span>
+        <div class="website-address">
+          <small>网站访问地址</small>
+          <a :href="websiteURL" :title="websiteURL" @click.prevent="openWebsite">{{ websiteURL }}</a>
+        </div>
+        <a-tooltip title="复制链接">
+          <a-button size="large" aria-label="复制网站访问链接" @click="copyWebsiteURL"><CopyOutlined /></a-button>
+        </a-tooltip>
+        <a-button class="website-open-button" type="primary" size="large" :loading="openingWebsite" @click="openWebsite">
+          <ExportOutlined />浏览器打开
+        </a-button>
+      </section>
       <div class="success-actions"><a-button @click="emit('finished')">返回首页</a-button><a-button type="primary" @click="phase = 'form'; step = 0; files = []; siteName = ''; suggestion = undefined">继续发布</a-button></div>
     </section>
   </section>

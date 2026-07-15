@@ -1,6 +1,9 @@
 package nginx
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseNestedServerBlock(t *testing.T) {
 	source := `server {
@@ -11,6 +14,60 @@ func TestParseNestedServerBlock(t *testing.T) {
 	blocks := Parse("/etc/nginx/a.conf", source)
 	if len(blocks) != 1 || blocks[0].ListenPort != 8080 || blocks[0].RootPath != "/srv/app" || !blocks[0].HasProxy {
 		t.Fatalf("unexpected parse: %#v", blocks)
+	}
+	if blocks[0].ProxyLocation != "/api" || blocks[0].ProxyPass != "http://127.0.0.1:3000" {
+		t.Fatalf("proxy details were not parsed: %#v", blocks[0])
+	}
+}
+
+func TestUpsertProxyLocationAddsAndUpdates(t *testing.T) {
+	source := "server {\n  listen 8080;\n  root /srv/app;\n}"
+	added, err := UpsertProxyLocation(source, "", "/api/", "http://127.0.0.1:3000")
+	if err != nil || !strings.Contains(added, "location /api/") || !strings.Contains(added, "proxy_pass http://127.0.0.1:3000;") {
+		t.Fatalf("could not add proxy location: %v\n%s", err, added)
+	}
+	updated, err := UpsertProxyLocation(added, "/api/", "/backend/", "http://127.0.0.1:4000")
+	if err != nil || strings.Contains(updated, "location /api/") || !strings.Contains(updated, "location /backend/") || !strings.Contains(updated, "proxy_pass http://127.0.0.1:4000;") {
+		t.Fatalf("could not update proxy location: %v\n%s", err, updated)
+	}
+}
+
+func TestParseAndEditMultipleProxyLocations(t *testing.T) {
+	source := `server {
+  listen 8080;
+  location /api/ {
+    proxy_set_header Host $host;
+    proxy_pass http://127.0.0.1:3000;
+  }
+  location /socket/ {
+    proxy_http_version 1.1;
+    proxy_pass http://127.0.0.1:4000;
+  }
+}`
+	blocks := Parse("multi.conf", source)
+	if len(blocks) != 1 || len(blocks[0].ProxyLocations) != 2 {
+		t.Fatalf("multiple proxies were not parsed: %#v", blocks)
+	}
+	content := `location /ignored/ {
+  proxy_set_header Host $host;
+  proxy_read_timeout 60s;
+  proxy_pass http://old;
+}`
+	updated, err := UpsertProxyLocationContent(source, "/api/", "/backend/", "http://127.0.0.1:5000", content)
+	if err != nil || !strings.Contains(updated, "location /backend/") || !strings.Contains(updated, "proxy_read_timeout 60s;") || !strings.Contains(updated, "proxy_pass http://127.0.0.1:5000;") {
+		t.Fatalf("complete proxy configuration was not saved: %v\n%s", err, updated)
+	}
+	parsed := Parse("multi.conf", updated)
+	if len(parsed[0].ProxyLocations) != 2 {
+		t.Fatalf("proxy update changed location count: %#v", parsed[0].ProxyLocations)
+	}
+}
+
+func TestReplaceServerBlock(t *testing.T) {
+	source := "server { listen 80; }\nserver { listen 81; }"
+	updated, err := ReplaceServerBlock(source, 1, "server { listen 8081; }")
+	if err != nil || updated != "server { listen 80; }\nserver { listen 8081; }" {
+		t.Fatalf("unexpected replacement: %v %q", err, updated)
 	}
 }
 

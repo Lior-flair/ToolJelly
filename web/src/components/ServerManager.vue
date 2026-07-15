@@ -21,8 +21,26 @@ const form = reactive({ name: '', ip: '', port: 22, username: 'root', password: 
 const showAdd = ref(false)
 const saving = ref(false)
 const connectingId = ref<number>()
-const validIP = computed(() => /^(?:\d{1,3}\.){3}\d{1,3}$/.test(form.ip.trim()))
-const canSave = computed(() => validIP.value && form.port > 0 && form.port <= 65535 && !!form.username.trim() && !!form.password)
+const validAddress = computed(() => isValidServerAddress(form.ip))
+const canSave = computed(() => validAddress.value && form.port > 0 && form.port <= 65535 && !!form.username.trim() && !!form.password)
+
+function isValidServerAddress(value: string) {
+  let address = value.trim()
+  if (!address) return false
+  if (address.includes('://')) {
+    try {
+      const parsed = new URL(address)
+      if (!['http:', 'https:', 'ssh:'].includes(parsed.protocol) || parsed.username || parsed.password) return false
+      address = parsed.hostname
+    } catch {
+      return false
+    }
+  }
+  address = address.replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  if (/^[0-9a-f:]+$/i.test(address) && address.includes(':')) return true
+  if (/^\d+(?:\.\d+){3}$/.test(address)) return address.split('.').every(part => Number(part) <= 255)
+  return address.length <= 253 && address.split('.').every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
+}
 
 watch(() => props.open, open => {
   if (open && props.servers.length === 0) showAdd.value = true
@@ -110,8 +128,8 @@ function remove(server: Server) {
     <a-form v-if="showAdd || !servers.length" layout="vertical" class="server-form" @submit.prevent="createServer">
       <div class="section-heading"><span>{{ servers.length ? '添加另一台服务器' : '添加第一台服务器' }}</span></div>
       <a-form-item label="备注名称（可选）"><a-input v-model:value="form.name" placeholder="例如：公司生产服务器" /></a-form-item>
-      <a-form-item label="服务器 IP 地址" :validate-status="form.ip && !validIP ? 'error' : ''" :help="form.ip && !validIP ? '请输入正确的 IPv4 地址' : ''">
-        <a-input v-model:value="form.ip" inputmode="decimal" placeholder="例如：192.168.1.10" />
+      <a-form-item label="服务器地址" :validate-status="form.ip && !validAddress ? 'error' : ''" :help="form.ip && !validAddress ? '请输入有效的 IP、域名或 http(s) 链接' : ''" extra="支持 192.168.1.10、server.example.com 或 https://server.example.com">
+        <a-input v-model:value="form.ip" inputmode="url" autocapitalize="none" :spellcheck="false" placeholder="IP、域名或链接" />
       </a-form-item>
       <div class="form-pair">
         <a-form-item label="登录账号"><a-input v-model:value="form.username" autocomplete="username" /></a-form-item>

@@ -8,15 +8,24 @@ import (
 )
 
 type ServerBlock struct {
-	File         string `json:"file"`
-	Index        int    `json:"index"`
-	ListenPort   int    `json:"listenPort"`
-	RootPath     string `json:"rootPath"`
-	HasProxy     bool   `json:"hasProxy"`
-	Raw          string `json:"raw"`
-	HTMLProject  bool   `json:"htmlProject"`
-	ProjectTitle string `json:"projectTitle,omitempty"`
-	TitlePath    string `json:"titlePath,omitempty"`
+	File           string          `json:"file"`
+	Index          int             `json:"index"`
+	ListenPort     int             `json:"listenPort"`
+	RootPath       string          `json:"rootPath"`
+	HasProxy       bool            `json:"hasProxy"`
+	ProxyLocation  string          `json:"proxyLocation,omitempty"`
+	ProxyPass      string          `json:"proxyPass,omitempty"`
+	ProxyLocations []ProxyLocation `json:"proxyLocations,omitempty"`
+	Raw            string          `json:"raw"`
+	HTMLProject    bool            `json:"htmlProject"`
+	ProjectTitle   string          `json:"projectTitle,omitempty"`
+	TitlePath      string          `json:"titlePath,omitempty"`
+}
+
+type ProxyLocation struct {
+	Location  string `json:"location"`
+	ProxyPass string `json:"proxyPass"`
+	Raw       string `json:"raw"`
 }
 
 var (
@@ -24,6 +33,8 @@ var (
 	listenRE    = regexp.MustCompile(`(?m)^\s*listen\s+([^;]+);`)
 	rootRE      = regexp.MustCompile(`(?m)^\s*root\s+([^;]+);`)
 	proxyRE     = regexp.MustCompile(`\bproxy_pass\s+`)
+	locationRE  = regexp.MustCompile(`(?m)^\s*location\s+([^{};]+)\s*\{`)
+	proxyPassRE = regexp.MustCompile(`(?m)^\s*proxy_pass\s+([^;]+);`)
 	portAtEndRE = regexp.MustCompile(`:(\d+)$`)
 	digitsRE    = regexp.MustCompile(`^\d+$`)
 	dumpHeader  = regexp.MustCompile(`(?m)^# configuration file (.+):\r?$`)
@@ -75,10 +86,46 @@ func Parse(file, source string) []ServerBlock {
 		if match := rootRE.FindStringSubmatch(raw); len(match) > 1 {
 			root = strings.TrimSpace(match[1])
 		}
-		blocks = append(blocks, ServerBlock{File: file, Index: len(blocks), ListenPort: port, RootPath: root, HasProxy: proxyRE.MatchString(raw), Raw: raw})
+		proxyLocations := ParseProxyLocations(raw)
+		proxyLocation, proxyPass := "", ""
+		if len(proxyLocations) > 0 {
+			proxyLocation, proxyPass = proxyLocations[0].Location, proxyLocations[0].ProxyPass
+		}
+		blocks = append(blocks, ServerBlock{
+			File: file, Index: len(blocks), ListenPort: port, RootPath: root,
+			HasProxy: proxyRE.MatchString(raw), ProxyLocation: proxyLocation, ProxyPass: proxyPass,
+			ProxyLocations: proxyLocations, Raw: raw,
+		})
 		offset = end + 1
 	}
 	return blocks
+}
+
+func ParseProxyLocations(source string) []ProxyLocation {
+	locations := make([]ProxyLocation, 0)
+	for _, match := range locationRE.FindAllStringSubmatchIndex(source, -1) {
+		if len(match) < 4 {
+			continue
+		}
+		open := match[1] - 1
+		end := matchingBrace(source, open)
+		if end < 0 {
+			continue
+		}
+		proxy := proxyPassRE.FindStringSubmatch(source[open+1 : end])
+		if len(proxy) < 2 {
+			continue
+		}
+		fields := strings.Fields(strings.TrimSpace(source[match[2]:match[3]]))
+		if len(fields) == 0 {
+			continue
+		}
+		locations = append(locations, ProxyLocation{
+			Location: fields[len(fields)-1], ProxyPass: strings.TrimSpace(proxy[1]),
+			Raw: source[match[0] : end+1],
+		})
+	}
+	return locations
 }
 
 // HTMLCandidates returns possible HTML entry files for a server block.

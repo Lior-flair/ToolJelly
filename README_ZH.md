@@ -69,7 +69,7 @@ chmod +x scripts/build.sh
 
 ## 远程主机要求
 
-SSH 账户需要具备 SFTP 访问权限，并有权读取 Nginx 文件、写入 `/etc/nginx/conf.d` 和部署根目录，以及重新加载 Nginx。远程主机**不需要** Node.js、npm、NVM、unzip 或其他构建软件。ZIP 解压和 npm 构建只在 Windows 本机隔离的任务临时目录中执行。软件会优先使用有效的本机 Node.js/npm；如果不存在，则把 `.exe` 内置的便携 Node.js 解压到同一个任务目录。npm 缓存、prefix、TEMP、源码、运行时和输出都位于任务目录，部署结束后一起删除。
+SSH 账户需要具备 SFTP 访问权限，并有权读取 Nginx 文件、写入通过 `nginx -T` 发现的活动通配符 `include` 目录和部署根目录，以及重新加载 Nginx。新网站配置会优先写入模板所在且被活动 include 覆盖的目录，其他活动 include 目录作为回退。远程主机**不需要** Node.js、npm、NVM、unzip 或其他构建软件。ZIP 解压和 npm 构建只在 Windows 本机隔离的任务临时目录中执行。软件会优先使用有效的本机 Node.js/npm；如果不存在，则把 `.exe` 内置的便携 Node.js 解压到同一个任务目录。npm 缓存、prefix、TEMP、源码、运行时和输出都位于任务目录，部署结束后一起删除。
 
 ### ZIP 上传与部署流程
 

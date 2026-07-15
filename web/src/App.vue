@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { theme as antTheme, message } from 'ant-design-vue'
 import {
   CloudServerOutlined,
+  CodeOutlined,
   PlusOutlined,
   RocketOutlined,
   SafetyCertificateOutlined,
@@ -10,6 +11,8 @@ import {
 } from '@ant-design/icons-vue'
 import { api, messageOf } from './api'
 import DeployWizard from './components/DeployWizard.vue'
+import DeveloperAuth from './components/DeveloperAuth.vue'
+import DeveloperConsole from './components/DeveloperConsole.vue'
 import ServerManager from './components/ServerManager.vue'
 import type { Server } from './types'
 
@@ -21,6 +24,10 @@ const operation = ref<Operation>()
 const serverManagerOpen = ref(false)
 const pendingOperation = ref<Operation>()
 const loadingServers = ref(false)
+const developerAuthOpen = ref(false)
+const developerConfigured = ref(false)
+const developerUnlocked = ref(false)
+const developerConsoleOpen = ref(false)
 
 const themeConfig = {
   algorithm: antTheme.darkAlgorithm,
@@ -80,10 +87,67 @@ async function disconnect() {
   }
   selectedServer.value = undefined
   operation.value = undefined
+  developerConsoleOpen.value = false
   message.success('已断开服务器')
 }
 
-onMounted(loadServers)
+async function restoreDeveloperSession() {
+  if (!sessionStorage.getItem('adminToken')) return
+  try {
+    await api.get('/admin/verify')
+    developerUnlocked.value = true
+  } catch {
+    sessionStorage.removeItem('adminToken')
+  }
+}
+
+async function openDeveloperEntry() {
+  if (developerUnlocked.value) {
+    openDeveloperConsole()
+    return
+  }
+  try {
+    developerConfigured.value = (await api.get('/admin/status')).data.configured
+    developerAuthOpen.value = true
+  } catch (error) {
+    message.error(messageOf(error))
+  }
+}
+
+function openDeveloperConsole() {
+  if (!selectedServer.value) {
+    message.warning('请先连接一台服务器，再进入开发者配置')
+    serverManagerOpen.value = true
+    return
+  }
+  operation.value = undefined
+  developerConsoleOpen.value = true
+}
+
+function goHome() {
+  if (developerConsoleOpen.value) {
+    message.info('请使用开发者页面内的“返回首页”，以检查未保存修改')
+    return
+  }
+  operation.value = undefined
+}
+
+function onDeveloperAuthenticated() {
+  developerUnlocked.value = true
+}
+
+function openServerManager() {
+  if (developerConsoleOpen.value) {
+    message.info('请先从开发者页面返回，再切换服务器')
+    return
+  }
+  serverManagerOpen.value = true
+}
+
+onMounted(() => {
+  loadServers()
+  restoreDeveloperSession()
+})
 </script>
 
 <template>
@@ -93,22 +157,28 @@ onMounted(loadServers)
       <div class="ambient ambient-two" aria-hidden="true"></div>
 
       <header class="topbar glass-panel">
-        <button class="brand-button" aria-label="返回首页" @click="operation = undefined">
+        <button class="brand-button" aria-label="返回首页" @click="goHome">
           <span class="brand-mark"><RocketOutlined /></span>
           <span><strong>Zero DevOps</strong><small>网站发布助手</small></span>
         </button>
         <div class="server-control">
           <span class="connection-dot" :class="{ online: selectedServer }" aria-hidden="true"></span>
           <div><small>{{ selectedServer ? '当前服务器' : '开始前需要连接' }}</small><strong>{{ serverLabel }}</strong></div>
-          <a-button type="text" :loading="loadingServers" @click="serverManagerOpen = true">
+          <a-button type="text" :loading="loadingServers" @click="openServerManager">
             <CloudServerOutlined />{{ selectedServer ? '切换' : '连接' }}
           </a-button>
         </div>
       </header>
 
       <main id="main-content">
+        <DeveloperConsole
+          v-if="developerConsoleOpen && selectedServer"
+          :server="selectedServer"
+          @back="developerConsoleOpen = false"
+        />
+
         <DeployWizard
-          v-if="operation && selectedServer"
+          v-else-if="operation && selectedServer"
           :key="`${selectedServer.id}-${operation}`"
           :mode="operation"
           :server="selectedServer"
@@ -155,8 +225,12 @@ onMounted(loadServers)
 
       <footer class="app-footer">
         <span>ZERO DEVOPS SHELL</span>
-        <button v-if="selectedServer" @click="disconnect">断开当前连接</button>
-        <span v-else>本地凭据加密保存</span>
+        <div class="footer-actions">
+          <button class="developer-entry-button" @click="openDeveloperEntry"><CodeOutlined />{{ developerUnlocked ? '开发者配置' : '开发者模式' }}</button>
+          <button v-if="selectedServer && !developerConsoleOpen" @click="disconnect">断开当前连接</button>
+          <span v-else-if="developerConsoleOpen">开发者配置页面</span>
+          <span v-else>本地凭据加密保存</span>
+        </div>
       </footer>
 
       <ServerManager
@@ -165,6 +239,11 @@ onMounted(loadServers)
         :connected-id="selectedServer?.id"
         @connected="onConnected"
         @servers-changed="loadServers"
+      />
+      <DeveloperAuth
+        v-model:open="developerAuthOpen"
+        :configured="developerConfigured"
+        @authenticated="onDeveloperAuthenticated"
       />
     </div>
   </a-config-provider>

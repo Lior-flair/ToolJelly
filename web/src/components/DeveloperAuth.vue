@@ -1,0 +1,85 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { message } from 'ant-design-vue'
+import { LockOutlined, SafetyCertificateOutlined } from '@ant-design/icons-vue'
+import { api, messageOf } from '../api'
+
+const props = defineProps<{ open: boolean; configured: boolean }>()
+const emit = defineEmits<{ 'update:open': [value: boolean]; authenticated: [] }>()
+
+const password = ref('')
+const confirmation = ref('')
+const submitting = ref(false)
+const errorText = ref('')
+const canSubmit = computed(() => password.value.length >= 8 && (props.configured || password.value === confirmation.value))
+
+watch(() => props.open, open => {
+  if (!open) return
+  password.value = ''
+  confirmation.value = ''
+  errorText.value = ''
+})
+
+async function submit() {
+  if (!canSubmit.value || submitting.value) return
+  submitting.value = true
+  errorText.value = ''
+  try {
+    const endpoint = props.configured ? '/admin/login' : '/admin/setup'
+    const { data } = await api.post(endpoint, { password: password.value })
+    sessionStorage.setItem('adminToken', data.token)
+    emit('authenticated')
+    emit('update:open', false)
+    message.success(props.configured ? '开发者模式已解锁' : '开发者密码已设置')
+  } catch (error) {
+    errorText.value = props.configured ? '密码不正确，请重新输入' : messageOf(error)
+  } finally {
+    submitting.value = false
+  }
+}
+</script>
+
+<template>
+  <a-modal
+    :open="open"
+    :title="configured ? '验证开发者身份' : '设置开发者密码'"
+    :confirm-loading="submitting"
+    :ok-button-props="{ disabled: !canSubmit }"
+    :ok-text="configured ? '解锁开发者模式' : '设置并解锁'"
+    cancel-text="取消"
+    class="developer-auth-modal"
+    @ok="submit"
+    @cancel="emit('update:open', false)"
+  >
+    <div class="developer-auth-intro">
+      <span><SafetyCertificateOutlined /></span>
+      <p><strong>敏感配置受密码保护</strong><small>开发者模式可以修改 Nginx 配置并重载服务，请谨慎操作。</small></p>
+    </div>
+    <form class="developer-auth-form" @submit.prevent="submit">
+      <label for="developer-password">{{ configured ? '开发者密码' : '设置密码' }}</label>
+      <a-input-password
+        id="developer-password"
+        v-model:value="password"
+        size="large"
+        :autocomplete="configured ? 'current-password' : 'new-password'"
+        placeholder="至少 8 位字符"
+      >
+        <template #prefix><LockOutlined /></template>
+      </a-input-password>
+      <template v-if="!configured">
+        <label for="developer-password-confirm">确认密码</label>
+        <a-input-password
+          id="developer-password-confirm"
+          v-model:value="confirmation"
+          size="large"
+          autocomplete="new-password"
+          placeholder="再次输入密码"
+          :status="confirmation && password !== confirmation ? 'error' : ''"
+        />
+        <small v-if="confirmation && password !== confirmation" class="developer-auth-error">两次输入的密码不一致</small>
+      </template>
+      <small v-if="errorText" class="developer-auth-error" role="alert">{{ errorText }}</small>
+      <button type="submit" class="sr-only" :disabled="!canSubmit">提交</button>
+    </form>
+  </a-modal>
+</template>
