@@ -9,3 +9,4 @@ internal/frontend/dist/*
 !internal/frontend/dist/index.html
 *.log
 .idea
+.cache
