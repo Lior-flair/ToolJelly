@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import {
   ArrowLeftOutlined,
@@ -30,13 +30,24 @@ type Suggestion = {
   portAllowed: boolean
 }
 type DeployEvent = {
+  type?: 'stage' | 'progress' | 'command_start' | 'command_output' | 'heartbeat' | 'command_exit'
   stage: string
   status: 'running' | 'done' | 'error'
   message?: string
   path?: string
   loaded?: number
   total?: number
+  loadedBytes?: number
+  totalBytes?: number
+  current?: number
+  unit?: string
+  command?: string
+  stream?: 'stdout' | 'stderr' | 'system'
+  text?: string
+  elapsedSeconds?: number
+  exitCode?: number
 }
+type TerminalLine = { kind: 'command' | 'stdout' | 'stderr' | 'system'; text: string }
 
 const props = defineProps<{ server: Server; mode: Mode }>()
 const emit = defineEmits<{ back: []; finished: [] }>()
@@ -59,7 +70,11 @@ const uploadPercent = ref(0)
 const overallPercent = ref(0)
 const stageStates = ref<Record<string, StageState>>({})
 const stageMessages = ref<Record<string, string>>({})
-const logs = ref<string[]>([])
+const logs = ref<TerminalLine[]>([])
+const terminalRef = ref<HTMLElement>()
+const terminalPinned = ref(true)
+const currentCommand = ref('准备部署任务')
+const taskElapsed = ref(0)
 const deploymentError = ref('')
 const openingWebsite = ref(false)
 
@@ -258,8 +273,47 @@ function updateOverall(stage: string, status: StageState, event?: DeployEvent) {
   const segment = 100 / Math.max(1, stageOrder.value.length)
   if (stage === 'upload') return
   let within = status === 'done' ? 1 : 0.25
-  if (stage === 'remote_upload' && event?.loaded !== undefined && event.total) within = Math.min(0.95, event.loaded / event.total)
+  const loaded = event?.loadedBytes ?? event?.loaded
+  const total = event?.totalBytes ?? event?.total
+  if (stage === 'remote_upload' && loaded !== undefined && total) within = Math.min(0.95, loaded / total)
+  if (stage === 'unzip' && loaded !== undefined && total) within = Math.min(0.95, loaded / total)
   overallPercent.value = Math.min(99, Math.round((index + within) * segment))
+}
+
+function formatDuration(seconds: number) {
+  const minutes = Math.floor(seconds / 60)
+  const remaining = seconds % 60
+  return `${String(minutes).padStart(2, '0')}:${String(remaining).padStart(2, '0')}`
+}
+
+function appendTerminal(kind: TerminalLine['kind'], text: string) {
+  if (!text) return
+  logs.value.push({ kind, text })
+  if (logs.value.length > 2000) logs.value.splice(0, logs.value.length - 2000)
+  if (terminalPinned.value) nextTick(scrollToLatest)
+}
+
+function scrollToLatest() {
+  const terminal = terminalRef.value
+  if (!terminal) return
+  terminal.scrollTop = terminal.scrollHeight
+  terminalPinned.value = true
+}
+
+function onTerminalScroll() {
+  const terminal = terminalRef.value
+  if (!terminal) return
+  terminalPinned.value = terminal.scrollHeight - terminal.scrollTop - terminal.clientHeight < 28
+}
+
+async function copyTaskDetails() {
+  const text = logs.value.map(line => line.text).join('\n')
+  try {
+    await navigator.clipboard.writeText(text)
+    message.success('任务详情已复制')
+  } catch {
+    message.error('复制失败，请在任务终端中手动选择')
+  }
 }
 
 function consumeDeployStream(text: string, state: { consumed: number; streamError: string }, final = false) {
@@ -270,6 +324,33 @@ function consumeDeployStream(text: string, state: { consumed: number; streamErro
   for (const line of lines) {
     if (!line.trim()) continue
     const event = JSON.parse(line) as DeployEvent
+    if (event.elapsedSeconds !== undefined) taskElapsed.value = event.elapsedSeconds
+    if (event.type === 'command_start') {
+      currentCommand.value = event.command || '正在执行命令'
+      appendTerminal('command', `${event.path || '<任务目录>'}> ${event.command || ''}`)
+      continue
+    }
+    if (event.type === 'command_output') {
+      appendTerminal(event.stream === 'stderr' ? 'stderr' : event.stream === 'system' ? 'system' : 'stdout', event.text || '')
+      continue
+    }
+    if (event.type === 'heartbeat') {
+      stageMessages.value[event.stage] = `${event.message || '任务仍在运行'} · ${formatDuration(event.elapsedSeconds || 0)}`
+      continue
+    }
+    if (event.type === 'command_exit') {
+      const ok = event.status === 'done'
+      appendTerminal(ok ? 'system' : 'stderr', `${ok ? '命令完成' : '命令失败'} · 退出码 ${event.exitCode ?? '-'} · ${formatDuration(event.elapsedSeconds || 0)}`)
+      continue
+    }
+    if (event.type === 'progress' && event.stage === 'unzip') {
+      const fileProgress = event.total ? `${event.current || 0}/${event.total} 个文件` : '正在解压'
+      const byteProgress = event.totalBytes ? ` · ${formatBytes(event.loadedBytes || 0)}/${formatBytes(event.totalBytes)}` : ''
+      stageStates.value.unzip = 'running'
+      stageMessages.value.unzip = `${fileProgress}${byteProgress}${event.path ? ` · ${event.path}` : ''}`
+      updateOverall('unzip', 'running', event)
+      continue
+    }
     if (event.stage === 'remote_file') {
       updateOverall('remote_upload', 'running', event)
       continue
@@ -277,7 +358,7 @@ function consumeDeployStream(text: string, state: { consumed: number; streamErro
     const status: StageState = event.status === 'done' ? 'done' : event.status
     stageStates.value[event.stage] = status
     stageMessages.value[event.stage] = event.message || ''
-    if (event.message) logs.value.push(event.message)
+    if (event.message) appendTerminal(event.status === 'error' ? 'stderr' : 'system', event.message)
     updateOverall(event.stage, status, event)
     if (event.status === 'error') state.streamError = event.message || '发布任务失败'
   }
@@ -304,6 +385,9 @@ async function deploy() {
   phase.value = 'deploying'
   deploymentError.value = ''
   logs.value = []
+  currentCommand.value = '上传并准备本地文件'
+  taskElapsed.value = 0
+  terminalPinned.value = true
   uploadPercent.value = 0
   overallPercent.value = 0
   stageStates.value = Object.fromEntries(stageOrder.value.map(stage => [stage, 'wait']))
@@ -324,6 +408,7 @@ async function deploy() {
     }
     uploadPercent.value = 100
     stageStates.value.upload = 'done'
+    appendTerminal('system', `本地文件读取完成：${files.value.length} 个文件，${formatBytes(totalSize.value)}`)
 
     const body = new FormData()
     body.append('mode', props.mode)
@@ -523,9 +608,16 @@ onMounted(loadServices)
       <a-alert v-if="deploymentError" type="error" show-icon :message="deploymentError">
         <template #action><a-button danger @click="retry">返回修改</a-button></template>
       </a-alert>
-      <a-collapse v-if="logs.length" ghost class="log-collapse">
-        <a-collapse-panel key="logs" header="查看任务详情"><pre>{{ logs.join('\n') }}</pre></a-collapse-panel>
-      </a-collapse>
+      <section class="task-terminal" aria-label="CMD 任务详情">
+        <header>
+          <div><span class="terminal-lights" aria-hidden="true"><i></i><i></i><i></i></span><span><strong>CMD · 任务详情</strong><small>{{ currentCommand }} · {{ formatDuration(taskElapsed) }}</small></span></div>
+          <div><a-button v-if="!terminalPinned" type="text" size="small" @click="scrollToLatest">回到最新</a-button><a-button type="text" size="small" :disabled="!logs.length" @click="copyTaskDetails"><CopyOutlined />复制</a-button></div>
+        </header>
+        <div ref="terminalRef" class="task-terminal-output" role="log" aria-live="polite" @scroll="onTerminalScroll">
+          <p v-if="!logs.length" class="terminal-placeholder"><span>C:\任务&gt;</span> 正在等待任务输出…</p>
+          <p v-for="(line, index) in logs" :key="index" :class="`terminal-${line.kind}`"><span v-if="line.kind === 'command'">$ </span>{{ line.text }}</p>
+        </div>
+      </section>
     </section>
 
     <section v-else class="success-card glass-panel" aria-labelledby="success-title">

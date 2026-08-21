@@ -6,6 +6,16 @@ $viteErrorLog = Join-Path $root "tmp\vite-dev-error.log"
 
 New-Item -ItemType Directory -Force -Path (Join-Path $root "tmp") | Out-Null
 
+function Get-FreeTcpPort {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    try {
+        $listener.Start()
+        return ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
+    } finally {
+        $listener.Stop()
+    }
+}
+
 Push-Location $web
 try {
     if (-not (Test-Path "node_modules")) {
@@ -15,19 +25,27 @@ try {
     Pop-Location
 }
 
-$env:ZDS_UI_URL = "http://127.0.0.1:5173"
+$uiPort = Get-FreeTcpPort
+$env:ZDS_UI_URL = "http://127.0.0.1:$uiPort"
 $env:ZDS_DATA_DIR = Join-Path $root "data-dev"
+$apiPort = Get-FreeTcpPort
+while ($apiPort -eq $uiPort) {
+    $apiPort = Get-FreeTcpPort
+}
+$env:ZDS_ADDRESS = "127.0.0.1:$apiPort"
+$env:ZDS_API_URL = "http://127.0.0.1:$apiPort"
 $env:GIN_MODE = "debug"
 
 $vite = Start-Process -FilePath "npm.cmd" `
-    -ArgumentList @("run", "dev", "--", "--host", "127.0.0.1") `
+    -ArgumentList @("run", "dev", "--", "--host", "127.0.0.1", "--port", "$uiPort", "--strictPort") `
     -WorkingDirectory $web `
     -WindowStyle Hidden `
     -RedirectStandardOutput $viteLog `
     -RedirectStandardError $viteErrorLog `
     -PassThru
 
-Write-Host "Vue HMR: http://127.0.0.1:5173"
+Write-Host "Vue HMR: $env:ZDS_UI_URL"
+Write-Host "Go API: $env:ZDS_API_URL"
 Write-Host "Vite log: $viteLog"
 Write-Host "Starting Go watcher. Press Ctrl+C to stop."
 
@@ -38,7 +56,7 @@ try {
             throw "Vite exited during startup. See $viteErrorLog"
         }
         try {
-            Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:5173" -TimeoutSec 1 | Out-Null
+            Invoke-WebRequest -UseBasicParsing $env:ZDS_UI_URL -TimeoutSec 1 | Out-Null
             $viteReady = $true
             break
         } catch {

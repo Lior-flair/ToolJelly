@@ -21,6 +21,8 @@ const (
 	systemCXSmall = 49
 	systemCYSmall = 50
 	appIconID     = 1
+	messageBoxOK  = 0x00000000
+	messageBoxErr = 0x00000010
 )
 
 var (
@@ -30,7 +32,16 @@ var (
 	sendMessage      = user32.NewProc("SendMessageW")
 	getSystemMetrics = user32.NewProc("GetSystemMetrics")
 	getModuleHandle  = kernel32.NewProc("GetModuleHandleW")
+	messageBox       = user32.NewProc("MessageBoxW")
 )
+
+// ShowError makes startup failures visible in the windowed executable, which
+// does not have a console attached.
+func ShowError(title, detail string) {
+	titleUTF16, _ := syscall.UTF16PtrFromString(title)
+	detailUTF16, _ := syscall.UTF16PtrFromString(detail)
+	_, _, _ = messageBox.Call(0, uintptr(unsafe.Pointer(detailUTF16)), uintptr(unsafe.Pointer(titleUTF16)), messageBoxOK|messageBoxErr)
+}
 
 func setWindowIcon(handle unsafe.Pointer) {
 	module, _, _ := getModuleHandle.Call(0)

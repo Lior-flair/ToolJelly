@@ -9,7 +9,7 @@ type Config struct {
 
 func Load() Config {
 	return Config{
-		Address: env("ZDS_ADDRESS", "127.0.0.1:8080"),
+		Address: env("ZDS_ADDRESS", "127.0.0.1:0"),
 		DataDir: env("ZDS_DATA_DIR", "./data"),
 	}
 }

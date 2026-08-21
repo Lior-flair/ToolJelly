@@ -42,6 +42,7 @@ const themeConfig = {
     borderRadius: 14,
     borderRadiusLG: 20,
     fontFamily: "Inter, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif",
+    fontSize: 14,
     controlHeight: 44,
   },
 }
@@ -87,7 +88,6 @@ async function disconnect() {
   }
   selectedServer.value = undefined
   operation.value = undefined
-  developerConsoleOpen.value = false
   message.success('已断开服务器')
 }
 
@@ -115,11 +115,6 @@ async function openDeveloperEntry() {
 }
 
 function openDeveloperConsole() {
-  if (!selectedServer.value) {
-    message.warning('请先连接一台服务器，再进入开发者配置')
-    serverManagerOpen.value = true
-    return
-  }
   operation.value = undefined
   developerConsoleOpen.value = true
 }
@@ -137,10 +132,6 @@ function onDeveloperAuthenticated() {
 }
 
 function openServerManager() {
-  if (developerConsoleOpen.value) {
-    message.info('请先从开发者页面返回，再切换服务器')
-    return
-  }
   serverManagerOpen.value = true
 }
 
@@ -172,9 +163,11 @@ onMounted(() => {
 
       <main id="main-content">
         <DeveloperConsole
-          v-if="developerConsoleOpen && selectedServer"
+          v-if="developerConsoleOpen"
           :server="selectedServer"
           @back="developerConsoleOpen = false"
+          @connect="openServerManager"
+          @disconnect="disconnect"
         />
 
         <DeployWizard

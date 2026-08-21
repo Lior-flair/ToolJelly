@@ -2,8 +2,11 @@ package api
 
 import (
 	"archive/zip"
+	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -21,7 +24,8 @@ func TestPrepareLocalArtifactsExtractsPrebuiltZIP(t *testing.T) {
 	session := &uploadSession{Directory: task, Files: []stagedArtifact{{
 		RelativePath: "site.zip", LocalPath: archivePath, Size: info.Size(),
 	}}}
-	artifacts, err := prepareLocalArtifacts(session, func(string, string, string) {})
+	var events []taskEvent
+	artifacts, err := prepareLocalArtifacts(context.Background(), session, func(event taskEvent) { events = append(events, event) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,6 +36,51 @@ func TestPrepareLocalArtifactsExtractsPrebuiltZIP(t *testing.T) {
 		if artifact.RelativePath == "site.zip" {
 			t.Fatal("source ZIP must not be returned as a remote artifact")
 		}
+	}
+	var sawProgress bool
+	for _, event := range events {
+		if event.Type == "progress" && event.Stage == "unzip" && event.Current == event.Total && event.Total == 2 && event.LoadedBytes == event.TotalBytes {
+			sawProgress = true
+		}
+	}
+	if !sawProgress {
+		t.Fatalf("expected final unzip progress event, got %#v", events)
+	}
+}
+
+func TestRunCommandStreamingReportsOutput(t *testing.T) {
+	if os.Getenv("ZDS_COMMAND_HELPER") == "1" {
+		fmt.Println("hello from stdout")
+		_, _ = fmt.Fprintln(os.Stderr, "hello from stderr")
+		return
+	}
+	var events []taskEvent
+	output, err := runCommandStreaming(
+		context.Background(), t.TempDir(), append(os.Environ(), "ZDS_COMMAND_HELPER=1"),
+		func(event taskEvent) { events = append(events, event) },
+		"test helper", os.Args[0], "-test.run=TestRunCommandStreamingReportsOutput",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output, "hello from stdout") || !strings.Contains(output, "hello from stderr") {
+		t.Fatalf("expected combined streamed output, got %q", output)
+	}
+	var started, stdout, stderr, exited bool
+	for _, event := range events {
+		switch {
+		case event.Type == "command_start":
+			started = true
+		case event.Type == "command_output" && event.Stream == "stdout":
+			stdout = true
+		case event.Type == "command_output" && event.Stream == "stderr":
+			stderr = true
+		case event.Type == "command_exit" && event.ExitCode != nil && *event.ExitCode == 0:
+			exited = true
+		}
+	}
+	if !started || !stdout || !stderr || !exited {
+		t.Fatalf("missing streamed command events: %#v", events)
 	}
 }
 

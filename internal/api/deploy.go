@@ -251,18 +251,16 @@ func (a *API) deploy(c *gin.Context) {
 	c.Header("Content-Type", "application/x-ndjson; charset=utf-8")
 	c.Header("Cache-Control", "no-cache")
 	c.Status(http.StatusOK)
-	emit := func(stage, status, message string) {
-		payload, _ := json.Marshal(gin.H{"stage": stage, "status": status, "message": message})
+	emitEvent := func(event taskEvent) {
+		payload, _ := json.Marshal(event)
 		_, _ = c.Writer.Write(append(payload, '\n'))
 		c.Writer.Flush()
 	}
+	emit := func(stage, status, message string) {
+		emitEvent(taskEvent{Type: "stage", Stage: stage, Status: status, Message: message})
+	}
 	emitRemoteProgress := func(relative string, loaded, total int64) {
-		payload, _ := json.Marshal(gin.H{
-			"stage": "remote_file", "status": "running", "path": relative,
-			"loaded": loaded, "total": total,
-		})
-		_, _ = c.Writer.Write(append(payload, '\n'))
-		c.Writer.Flush()
+		emitEvent(taskEvent{Type: "progress", Stage: "remote_file", Status: "running", Path: relative, LoadedBytes: loaded, TotalBytes: total})
 	}
 	failStream := func(stage string, err error) {
 		emit(stage, "error", err.Error())
@@ -271,7 +269,7 @@ func (a *API) deploy(c *gin.Context) {
 
 	if staged != nil {
 		emit("prepare", "running", fmt.Sprintf("Staged upload session contains %d source files", len(staged.Files)))
-		artifacts, buildErr := prepareLocalArtifacts(staged, emit)
+		artifacts, buildErr := prepareLocalArtifacts(c.Request.Context(), staged, emitEvent)
 		if buildErr != nil {
 			failStream("build", buildErr)
 			return

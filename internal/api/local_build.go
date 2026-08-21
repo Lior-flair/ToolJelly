@@ -2,6 +2,8 @@ package api
 
 import (
 	"archive/zip"
+	"bufio"
+	"context"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -14,6 +16,8 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 )
 
 const (
@@ -24,7 +28,29 @@ const (
 //go:embed runtime/*
 var embeddedRuntime embed.FS
 
-type localBuildReporter func(stage, status, message string)
+type taskEvent struct {
+	Type           string `json:"type"`
+	Stage          string `json:"stage,omitempty"`
+	Status         string `json:"status,omitempty"`
+	Message        string `json:"message,omitempty"`
+	Stream         string `json:"stream,omitempty"`
+	Text           string `json:"text,omitempty"`
+	Command        string `json:"command,omitempty"`
+	Path           string `json:"path,omitempty"`
+	Unit           string `json:"unit,omitempty"`
+	Current        int64  `json:"current,omitempty"`
+	Total          int64  `json:"total,omitempty"`
+	LoadedBytes    int64  `json:"loadedBytes,omitempty"`
+	TotalBytes     int64  `json:"totalBytes,omitempty"`
+	ElapsedSeconds int64  `json:"elapsedSeconds,omitempty"`
+	ExitCode       *int   `json:"exitCode,omitempty"`
+}
+
+type localBuildReporter func(taskEvent)
+
+func reportStage(report localBuildReporter, stage, status, message string) {
+	report(taskEvent{Type: "stage", Stage: stage, Status: status, Message: message})
+}
 
 type nodeRuntime struct {
 	nodePath string
@@ -32,7 +58,7 @@ type nodeRuntime struct {
 	portable bool
 }
 
-func prepareLocalArtifacts(session *uploadSession, report localBuildReporter) ([]stagedArtifact, error) {
+func prepareLocalArtifacts(ctx context.Context, session *uploadSession, report localBuildReporter) ([]stagedArtifact, error) {
 	var archive stagedArtifact
 	for _, artifact := range session.Files {
 		if strings.EqualFold(filepath.Ext(artifact.RelativePath), ".zip") {
@@ -45,20 +71,22 @@ func prepareLocalArtifacts(session *uploadSession, report localBuildReporter) ([
 	}
 
 	sourceDir := filepath.Join(session.Directory, "local-source")
-	report("unzip", "running", fmt.Sprintf("Extracting %s (%.2f MB) in the isolated local workspace", archive.RelativePath, float64(archive.Size)/(1024*1024)))
-	if err := extractZIPSecurely(archive.LocalPath, sourceDir); err != nil {
+	reportStage(report, "unzip", "running", fmt.Sprintf("正在安全解压 %s（%.2f MB）", archive.RelativePath, float64(archive.Size)/(1024*1024)))
+	if err := extractZIPSecurelyWithProgress(archive.LocalPath, sourceDir, func(current, total, loaded, totalBytes int64, path string) {
+		report(taskEvent{Type: "progress", Stage: "unzip", Status: "running", Current: current, Total: total, Unit: "files", LoadedBytes: loaded, TotalBytes: totalBytes, Path: path})
+	}); err != nil {
 		return nil, fmt.Errorf("local ZIP extraction failed: %w", err)
 	}
-	report("unzip", "done", "ZIP extraction and path traversal safety checks completed")
+	reportStage(report, "unzip", "done", "ZIP 安全校验与解压完成")
 
 	projectDir, packageJSON, err := findProjectRoot(sourceDir)
 	if err != nil {
 		return nil, err
 	}
-	report("prepare", "done", fmt.Sprintf("Project root detected: %s", filepath.Base(projectDir)))
+	reportStage(report, "prepare", "done", fmt.Sprintf("已识别项目根目录：%s", filepath.Base(projectDir)))
 	outputDir := projectDir
 	if packageJSON != "" {
-		report("build", "running", fmt.Sprintf("package.json detected at %s; inspecting Node.js runtime", filepath.Base(projectDir)))
+		reportStage(report, "build", "running", fmt.Sprintf("已发现 package.json，正在检查 Node.js：%s", filepath.Base(projectDir)))
 		node, err := prepareNodeRuntime(session.Directory)
 		if err != nil {
 			return nil, err
@@ -68,7 +96,7 @@ func prepareLocalArtifacts(session *uploadSession, report localBuildReporter) ([
 			origin = "temporary portable Node.js"
 		}
 		version, _ := runCommand(projectDir, isolatedBuildEnvironment(session.Directory, nil), node.nodePath, "--version")
-		report("build", "running", fmt.Sprintf("Using %s %s", origin, strings.TrimSpace(version)))
+		reportStage(report, "build", "running", fmt.Sprintf("使用 %s %s", origin, strings.TrimSpace(version)))
 
 		env := isolatedBuildEnvironment(session.Directory, node)
 		installArgs := []string{"install", "--no-audit", "--no-fund"}
@@ -76,12 +104,12 @@ func prepareLocalArtifacts(session *uploadSession, report localBuildReporter) ([
 		if useCleanInstall {
 			installArgs[0] = "ci"
 		}
-		report("build", "running", fmt.Sprintf("Starting npm %s in the isolated dependency cache", installArgs[0]))
-		installOutput, installErr := runNPM(projectDir, env, node, installArgs...)
+		reportStage(report, "build", "running", fmt.Sprintf("开始执行 npm %s", installArgs[0]))
+		installOutput, installErr := runNPMStreaming(ctx, projectDir, env, node, report, installArgs...)
 		if installErr != nil {
 			if useCleanInstall && isNPMLockUsageError(installOutput) {
-				report("build", "running", "package-lock.json is unusable or out of sync; falling back to temporary npm install")
-				fallbackOutput, fallbackErr := runNPM(projectDir, env, node, "install", "--no-audit", "--no-fund")
+				reportStage(report, "build", "running", "package-lock.json 不可用或不同步，改用 npm install")
+				fallbackOutput, fallbackErr := runNPMStreaming(ctx, projectDir, env, node, report, "install", "--no-audit", "--no-fund")
 				if fallbackErr != nil {
 					return nil, fmt.Errorf("local npm dependency installation failed after npm ci fallback: %w\n%s\n%s", fallbackErr, installOutput, fallbackOutput)
 				}
@@ -90,24 +118,18 @@ func prepareLocalArtifacts(session *uploadSession, report localBuildReporter) ([
 				return nil, fmt.Errorf("local npm dependency installation failed: %w\n%s", installErr, installOutput)
 			}
 		}
-		if summary := commandOutputSummary(installOutput); summary != "" {
-			report("build", "running", "npm dependency output:\n"+summary)
-		}
-		report("build", "running", fmt.Sprintf("npm %s completed; starting npm run build", installArgs[0]))
-		buildOutput, buildErr := runNPM(projectDir, env, node, "run", "build")
+		reportStage(report, "build", "running", fmt.Sprintf("npm %s 已完成，开始执行 npm run build", installArgs[0]))
+		buildOutput, buildErr := runNPMStreaming(ctx, projectDir, env, node, report, "run", "build")
 		if buildErr != nil {
 			return nil, fmt.Errorf("local npm build failed: %w\n%s", buildErr, buildOutput)
-		}
-		if summary := commandOutputSummary(buildOutput); summary != "" {
-			report("build", "running", "npm build output:\n"+summary)
 		}
 		outputDir, err = detectBuildOutput(projectDir)
 		if err != nil {
 			return nil, err
 		}
-		report("build", "done", fmt.Sprintf("Local npm build completed; output directory detected: %s", filepath.Base(outputDir)))
+		reportStage(report, "build", "done", fmt.Sprintf("本机构建完成，产物目录：%s", filepath.Base(outputDir)))
 	} else {
-		report("build", "done", "No package.json found; ZIP is treated as pre-built static artifacts")
+		reportStage(report, "build", "done", "未发现 package.json，按已构建静态产物处理")
 	}
 	artifacts, err := collectLocalArtifacts(outputDir)
 	if err == nil {
@@ -115,7 +137,7 @@ func prepareLocalArtifacts(session *uploadSession, report localBuildReporter) ([
 		for _, artifact := range artifacts {
 			total += artifact.Size
 		}
-		report("prepare", "done", fmt.Sprintf("Collected %d publishable files (%.2f MB)", len(artifacts), float64(total)/(1024*1024)))
+		reportStage(report, "prepare", "done", fmt.Sprintf("已收集 %d 个发布文件（%.2f MB）", len(artifacts), float64(total)/(1024*1024)))
 	}
 	return artifacts, err
 }
@@ -212,7 +234,7 @@ func prepareNodeRuntime(taskDir string) (*nodeRuntime, error) {
 }
 
 func isolatedBuildEnvironment(taskDir string, node *nodeRuntime) []string {
-	cache := filepath.Join(taskDir, "npm-cache")
+	cache := persistentNPMCache(taskDir)
 	prefix := filepath.Join(taskDir, "npm-prefix")
 	temp := filepath.Join(taskDir, "process-temp")
 	_ = os.MkdirAll(cache, 0700)
@@ -222,6 +244,7 @@ func isolatedBuildEnvironment(taskDir string, node *nodeRuntime) []string {
 	env = append(env,
 		"npm_config_cache="+cache,
 		"npm_config_prefix="+prefix,
+		"npm_config_prefer_offline=true",
 		"TEMP="+temp,
 		"TMP="+temp,
 		"NO_UPDATE_NOTIFIER=1",
@@ -230,6 +253,23 @@ func isolatedBuildEnvironment(taskDir string, node *nodeRuntime) []string {
 		env = append(env, "PATH="+filepath.Dir(node.nodePath)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
 	return env
+}
+
+func persistentNPMCache(taskDir string) string {
+	if configured := strings.TrimSpace(os.Getenv("ZDS_NPM_CACHE")); configured != "" {
+		if err := os.MkdirAll(configured, 0700); err == nil {
+			return configured
+		}
+	}
+	if root, err := os.UserCacheDir(); err == nil {
+		cache := filepath.Join(root, "zero-devops-shell", "npm-cache")
+		if err := os.MkdirAll(cache, 0700); err == nil {
+			return cache
+		}
+	}
+	cache := filepath.Join(taskDir, "npm-cache")
+	_ = os.MkdirAll(cache, 0700)
+	return cache
 }
 
 func runNPM(directory string, env []string, node *nodeRuntime, args ...string) (string, error) {
@@ -243,6 +283,113 @@ func runNPM(directory string, env []string, node *nodeRuntime, args ...string) (
 	return runCommand(directory, env, node.npmPath, args...)
 }
 
+func runNPMStreaming(ctx context.Context, directory string, env []string, node *nodeRuntime, report localBuildReporter, args ...string) (string, error) {
+	display := "npm " + strings.Join(args, " ")
+	if strings.HasSuffix(strings.ToLower(node.npmPath), ".js") {
+		return runCommandStreaming(ctx, directory, env, report, display, node.nodePath, append([]string{node.npmPath}, args...)...)
+	}
+	if runtime.GOOS == "windows" && strings.HasSuffix(strings.ToLower(node.npmPath), ".cmd") {
+		commandArgs := append([]string{"/d", "/s", "/c", node.npmPath}, args...)
+		return runCommandStreaming(ctx, directory, env, report, display, "cmd.exe", commandArgs...)
+	}
+	return runCommandStreaming(ctx, directory, env, report, display, node.npmPath, args...)
+}
+
+type commandLine struct {
+	stream string
+	text   string
+}
+
+func runCommandStreaming(ctx context.Context, directory string, env []string, report localBuildReporter, display, name string, args ...string) (string, error) {
+	command := exec.CommandContext(ctx, name, args...)
+	command.Dir = directory
+	command.Env = env
+	configureHiddenProcess(command)
+	configureProcessCancellation(command)
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		return "", err
+	}
+	stderr, err := command.StderrPipe()
+	if err != nil {
+		return "", err
+	}
+	started := time.Now()
+	report(taskEvent{Type: "command_start", Stage: "build", Status: "running", Command: display, Path: filepath.Base(directory)})
+	if err := command.Start(); err != nil {
+		exitCode := -1
+		report(taskEvent{Type: "command_exit", Stage: "build", Status: "error", Command: display, ExitCode: &exitCode, Message: err.Error()})
+		return "", err
+	}
+
+	lines := make(chan commandLine, 64)
+	var readers sync.WaitGroup
+	readers.Add(2)
+	read := func(stream string, source io.Reader) {
+		defer readers.Done()
+		scanner := bufio.NewScanner(source)
+		scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+		for scanner.Scan() {
+			lines <- commandLine{stream: stream, text: scanner.Text()}
+		}
+		if scanErr := scanner.Err(); scanErr != nil {
+			lines <- commandLine{stream: "system", text: "读取命令输出失败：" + scanErr.Error()}
+		}
+	}
+	go read("stdout", stdout)
+	go read("stderr", stderr)
+	go func() {
+		readers.Wait()
+		close(lines)
+	}()
+	waitResult := make(chan error, 1)
+	go func() { waitResult <- command.Wait() }()
+
+	const maxCapturedOutput = 1024 * 1024
+	var captured strings.Builder
+	appendCaptured := func(line string) {
+		if captured.Len()+len(line)+1 > maxCapturedOutput {
+			return
+		}
+		captured.WriteString(line)
+		captured.WriteByte('\n')
+	}
+	heartbeat := time.NewTicker(5 * time.Second)
+	defer heartbeat.Stop()
+	lastOutput := time.Now()
+	var commandErr error
+	for lines != nil || waitResult != nil {
+		select {
+		case line, open := <-lines:
+			if !open {
+				lines = nil
+				continue
+			}
+			lastOutput = time.Now()
+			appendCaptured(line.text)
+			report(taskEvent{Type: "command_output", Stage: "build", Status: "running", Stream: line.stream, Text: line.text, ElapsedSeconds: int64(time.Since(started).Seconds())})
+		case waitErr := <-waitResult:
+			waitResult = nil
+			commandErr = waitErr
+		case <-heartbeat.C:
+			if time.Since(lastOutput) >= 5*time.Second {
+				report(taskEvent{Type: "heartbeat", Stage: "build", Status: "running", Message: "命令仍在运行，等待新的输出", ElapsedSeconds: int64(time.Since(started).Seconds())})
+			}
+		}
+	}
+	exitCode := 0
+	status := "done"
+	if commandErr != nil {
+		status = "error"
+		exitCode = -1
+		if command.ProcessState != nil {
+			exitCode = command.ProcessState.ExitCode()
+		}
+	}
+	report(taskEvent{Type: "command_exit", Stage: "build", Status: status, Command: display, ExitCode: &exitCode, ElapsedSeconds: int64(time.Since(started).Seconds())})
+	return captured.String(), commandErr
+}
+
 func runCommand(directory string, env []string, name string, args ...string) (string, error) {
 	command := exec.Command(name, args...)
 	command.Dir = directory
@@ -253,6 +400,10 @@ func runCommand(directory string, env []string, name string, args ...string) (st
 }
 
 func extractZIPSecurely(archivePath, destination string) error {
+	return extractZIPSecurelyWithProgress(archivePath, destination, nil)
+}
+
+func extractZIPSecurelyWithProgress(archivePath, destination string, progress func(current, total, loaded, totalBytes int64, path string)) error {
 	reader, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return err
@@ -264,13 +415,21 @@ func extractZIPSecurely(archivePath, destination string) error {
 	if err := os.MkdirAll(destination, 0700); err != nil {
 		return err
 	}
-	var extracted int64
-	cleanRoot := filepath.Clean(destination) + string(os.PathSeparator)
+	var totalBytes, totalFiles int64
 	for _, file := range reader.File {
-		extracted += int64(file.UncompressedSize64)
-		if extracted > maxZIPExtractSize {
+		totalBytes += int64(file.UncompressedSize64)
+		if !file.FileInfo().IsDir() {
+			totalFiles++
+		}
+		if totalBytes > maxZIPExtractSize {
 			return errors.New("ZIP extracted size exceeds 4 GiB")
 		}
+	}
+	var loaded int64
+	lastProgress := time.Time{}
+	cleanRoot := filepath.Clean(destination) + string(os.PathSeparator)
+	var completedFiles int64
+	for _, file := range reader.File {
 		target := filepath.Join(destination, filepath.FromSlash(file.Name))
 		relative, err := filepath.Rel(destination, target)
 		if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(os.PathSeparator)) || filepath.IsAbs(file.Name) {
@@ -297,11 +456,40 @@ func extractZIPSecurely(archivePath, destination string) error {
 			source.Close()
 			return err
 		}
-		_, copyErr := io.Copy(targetFile, io.LimitReader(source, int64(file.UncompressedSize64)+1))
+		limited := io.LimitReader(source, int64(file.UncompressedSize64)+1)
+		buffer := make([]byte, 128*1024)
+		var copyErr error
+		for {
+			written, readErr := limited.Read(buffer)
+			if written > 0 {
+				actual, writeErr := targetFile.Write(buffer[:written])
+				loaded += int64(actual)
+				if writeErr != nil || actual != written {
+					copyErr = io.ErrShortWrite
+					break
+				}
+				if progress != nil && time.Since(lastProgress) >= 150*time.Millisecond {
+					progress(completedFiles, totalFiles, loaded, totalBytes, filepath.ToSlash(file.Name))
+					lastProgress = time.Now()
+				}
+			}
+			if readErr == io.EOF {
+				break
+			}
+			if readErr != nil {
+				copyErr = readErr
+				break
+			}
+		}
 		closeErr := targetFile.Close()
 		source.Close()
 		if copyErr != nil || closeErr != nil {
 			return errors.New("could not extract ZIP entry")
+		}
+		if progress != nil {
+			completedFiles++
+			progress(completedFiles, totalFiles, loaded, totalBytes, filepath.ToSlash(file.Name))
+			lastProgress = time.Now()
 		}
 	}
 	return nil

@@ -6,7 +6,9 @@ import {
   ArrowLeftOutlined,
   CheckCircleFilled,
   CheckOutlined,
+  CloudServerOutlined,
   CodeOutlined,
+  DisconnectOutlined,
   FileTextOutlined,
   PlusOutlined,
   ReloadOutlined,
@@ -29,8 +31,8 @@ type ProxyDraft = {
   originalContent: string
 }
 
-const props = defineProps<{ server: Server }>()
-const emit = defineEmits<{ back: [] }>()
+const props = defineProps<{ server?: Server }>()
+const emit = defineEmits<{ back: []; connect: []; disconnect: [] }>()
 
 const activeTab = ref('services')
 const services = ref<NginxBlock[]>([])
@@ -116,6 +118,15 @@ function syncFileEditor() {
 }
 
 async function loadConfiguration() {
+  if (!props.server) {
+    services.value = []
+    files.value = []
+    selectedServiceKey.value = ''
+    selectedFilePath.value = ''
+    syncServiceEditors()
+    syncFileEditor()
+    return
+  }
   loading.value = true
   try {
     const [serviceResponse, fileResponse] = await Promise.all([
@@ -139,14 +150,16 @@ async function loadConfiguration() {
   }
 }
 
-watch(() => props.server.id, () => {
+watch(() => props.server?.id, () => {
   selectedServiceKey.value = ''
   selectedFilePath.value = ''
   clearCheck()
   loadConfiguration()
 })
 
-onMounted(loadConfiguration)
+onMounted(() => {
+  if (props.server) loadConfiguration()
+})
 
 function chooseService(service: NginxBlock) {
   if (serverDirty.value || proxiesDirty.value) {
@@ -225,7 +238,7 @@ function resetProxy(proxy: ProxyDraft) {
 
 async function saveProxy(proxy: ProxyDraft) {
   const service = selectedService.value
-  if (!service || !proxyValid(proxy) || !proxyDirty(proxy) || serverDirty.value || fileDirty.value) return
+  if (!props.server || !service || !proxyValid(proxy) || !proxyDirty(proxy) || serverDirty.value || fileDirty.value) return
   savingProxyKey.value = proxy.key
   const pendingDrafts = proxyDrafts.value.filter(item => item.key !== proxy.key && proxyDirty(item)).map(item => ({ ...item }))
   try {
@@ -257,7 +270,7 @@ async function saveProxy(proxy: ProxyDraft) {
 
 async function saveServer() {
   const service = selectedService.value
-  if (!service || !serverDirty.value || proxiesDirty.value || fileDirty.value) return
+  if (!props.server || !service || !serverDirty.value || proxiesDirty.value || fileDirty.value) return
   savingServer.value = true
   try {
     await api.put(`/servers/${props.server.id}/nginx/server`, { file: service.file, index: service.index, content: serverDraft.value })
@@ -273,7 +286,7 @@ async function saveServer() {
 
 async function saveFile() {
   const file = selectedFile.value
-  if (!file || !fileDirty.value || serverDirty.value || proxiesDirty.value) return
+  if (!props.server || !file || !fileDirty.value || serverDirty.value || proxiesDirty.value) return
   savingFile.value = true
   try {
     await api.put(`/servers/${props.server.id}/nginx/files`, { path: file.path, content: fileDraft.value })
@@ -288,6 +301,10 @@ async function saveFile() {
 }
 
 async function checkConfiguration() {
+  if (!props.server) {
+    emit('connect')
+    return
+  }
   if (hasAnyDirty.value) {
     message.warning('请先保存或重置所有修改，再检查服务器上的配置')
     return
@@ -315,7 +332,7 @@ async function checkConfiguration() {
 }
 
 async function reloadConfiguration() {
-  if (!checkToken.value) return
+  if (!props.server || !checkToken.value) return
   reloading.value = true
   try {
     await api.post(`/servers/${props.server.id}/nginx/reload`, { token: checkToken.value })
@@ -335,11 +352,17 @@ async function reloadConfiguration() {
   <section class="developer-page" aria-labelledby="developer-page-title">
     <header class="developer-page-header glass-panel">
       <button class="back-link developer-back" @click="goBack"><ArrowLeftOutlined />返回首页</button>
-      <div class="developer-page-title"><span><CodeOutlined /></span><div><small>DEVELOPER CONFIGURATION</small><h1 id="developer-page-title">开发者配置</h1><p>{{ server.name || server.ip }}</p></div></div>
+      <div class="developer-page-title"><span><CodeOutlined /></span><div><small>DEVELOPER WORKSPACE</small><h1 id="developer-page-title">开发者工作台</h1><p>{{ server ? (server.name || server.ip) : '接口分析无需连接服务器，Nginx 功能按需连接' }}</p></div></div>
       <div class="developer-top-actions">
-        <span v-if="checkState !== 'idle'" class="check-status" :class="checkState"><CheckCircleFilled v-if="checkState === 'success'" />{{ checkState === 'success' ? '检查通过' : '检查失败' }}</span>
-        <a-button :disabled="hasAnyDirty" :loading="checking" @click="checkConfiguration"><CheckOutlined />检查配置</a-button>
-        <a-button type="primary" :disabled="!checkToken" :loading="reloading" @click="reloadConfiguration"><ReloadOutlined />重载配置</a-button>
+        <span class="developer-server-status" :class="{ online: !!server }"><i></i>{{ server ? `${server.username}@${server.ip}` : '尚未连接服务器' }}</span>
+        <a-button v-if="!server" type="primary" @click="emit('connect')"><CloudServerOutlined />连接服务器</a-button>
+        <template v-else>
+          <a-button @click="emit('connect')"><CloudServerOutlined />切换服务器</a-button>
+          <a-button danger @click="emit('disconnect')"><DisconnectOutlined />断开</a-button>
+          <span v-if="checkState !== 'idle'" class="check-status" :class="checkState"><CheckCircleFilled v-if="checkState === 'success'" />{{ checkState === 'success' ? '检查通过' : '检查失败' }}</span>
+          <a-button :disabled="hasAnyDirty" :loading="checking" @click="checkConfiguration"><CheckOutlined />检查配置</a-button>
+          <a-button type="primary" :disabled="!checkToken" :loading="reloading" @click="reloadConfiguration"><ReloadOutlined />重载配置</a-button>
+        </template>
       </div>
     </header>
 
@@ -348,7 +371,10 @@ async function reloadConfiguration() {
     <a-tabs v-model:active-key="activeTab" class="developer-tabs developer-page-tabs">
       <a-tab-pane key="services">
         <template #tab><span><ApiOutlined />Nginx 服务列表</span></template>
-        <a-skeleton v-if="loading" active :paragraph="{ rows: 10 }" />
+        <div v-if="!server" class="developer-connect-empty glass-panel">
+          <span><CloudServerOutlined /></span><h2>连接服务器后管理 Nginx</h2><p>接口分析等本地开发工具无需连接；只有读取或修改服务器配置时才需要连接。</p><a-button type="primary" size="large" @click="emit('connect')"><CloudServerOutlined />连接服务器</a-button>
+        </div>
+        <a-skeleton v-else-if="loading" active :paragraph="{ rows: 10 }" />
         <div v-else class="developer-split service-workspace">
           <aside class="developer-list" aria-label="Nginx 服务">
             <button v-for="service in services" :key="serviceKey(service)" :class="{ active: selectedServiceKey === serviceKey(service) }" @click="chooseService(service)">
@@ -386,7 +412,10 @@ async function reloadConfiguration() {
 
       <a-tab-pane key="sources">
         <template #tab><span><FileTextOutlined />配置文件列表</span></template>
-        <a-skeleton v-if="loading" active :paragraph="{ rows: 10 }" />
+        <div v-if="!server" class="developer-connect-empty glass-panel">
+          <span><CloudServerOutlined /></span><h2>连接服务器后读取配置文件</h2><p>连接成功后会在当前页面加载服务器上的 Nginx 配置，不会跳回首页。</p><a-button type="primary" size="large" @click="emit('connect')"><CloudServerOutlined />连接服务器</a-button>
+        </div>
+        <a-skeleton v-else-if="loading" active :paragraph="{ rows: 10 }" />
         <div v-else class="developer-split source-workspace">
           <aside class="developer-list source-list" aria-label="Nginx 配置文件">
             <button v-for="file in files" :key="file.path" :class="{ active: selectedFilePath === file.path }" :title="file.path" @click="chooseFile(file)"><FileTextOutlined /><span>{{ file.path }}</span></button>

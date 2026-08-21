@@ -3,6 +3,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $web = Join-Path $root "web"
 $embedded = Join-Path $root "internal\frontend\dist"
 $output = Join-Path $root "bin\zero-devops-shell.exe"
+$legacyOutput = Join-Path $root "bin\部署助手-nginx.exe"
 $nodeVersion = "v22.20.0"
 $nodeArchiveName = "node-$nodeVersion-win-x64.zip"
 $nodeRuntime = Join-Path $root "internal\api\runtime\node-win-x64.zip"
@@ -63,6 +64,7 @@ try {
     Invoke-Checked { go test ./... } "Go tests"
     New-Item -ItemType Directory -Force -Path (Join-Path $root "bin") | Out-Null
     Invoke-Checked { go build -trimpath -ldflags="-s -w -H=windowsgui" -o $output ./cmd/server } "Windows executable build"
+	Copy-Item -LiteralPath $output -Destination $legacyOutput -Force
 } finally {
     Pop-Location
 }
@@ -70,3 +72,4 @@ try {
 $artifact = Get-Item $output
 Write-Host "Built standalone executable:"
 Write-Host "$($artifact.FullName) ($([Math]::Round($artifact.Length / 1MB, 2)) MB)"
+Write-Host "Compatibility copy: $legacyOutput"
