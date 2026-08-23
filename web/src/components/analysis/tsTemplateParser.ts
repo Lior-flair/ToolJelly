@@ -9,12 +9,13 @@ export type TypeScriptSuggestion = {
   rolePaths: string[]
   confidence: number
   warnings: string[]
+  routeCandidates: Array<{ path: string; score: number }>
 }
 
 type Declaration = tsType.InterfaceDeclaration | tsType.TypeAliasDeclaration | tsType.ClassDeclaration
 type Candidate = { path: string; elementType: string; score: number }
 
-export async function inferTemplateFromTypeScript(source: string, preferredRoot = ''): Promise<TypeScriptSuggestion> {
+export async function inferTemplateFromTypeScript(source: string, preferredRoot = '', preferredRoutePath = ''): Promise<TypeScriptSuggestion> {
   if (!source.trim()) throw new Error('请粘贴 TypeScript 类型定义')
   if (source.length > 100_000) throw new Error('TypeScript 内容不能超过 100 KB')
 
@@ -93,7 +94,7 @@ export async function inferTemplateFromTypeScript(source: string, preferredRoot 
   }
   visit(rootType, '', 0, new Set())
   candidates.sort((a, b) => b.score - a.score || a.path.length - b.path.length)
-  const route = candidates[0]
+  const route = candidates.find(item => item.path === preferredRoutePath) || candidates[0]
   if (!route || route.score < 5) throw new Error('未识别到包含路由地址字段的数组，请确认根类型或手工配置')
 
   const routeMembers = membersOf(route.elementType)
@@ -112,7 +113,7 @@ export async function inferTemplateFromTypeScript(source: string, preferredRoot 
   if (competing.length > 1) warnings.push(`发现 ${competing.length} 个同等可能的路由数组，当前选择 ${route.path}`)
   const matchedGroups = Object.values(fields).filter(value => value.length).length
   const confidence = Math.min(98, Math.round(45 + route.score * 4 + matchedGroups * 3 - warnings.length * 5))
-  return { typeNames, rootType, routeListPath: route.path, fields, globalPermissionPaths: [...new Set(permissionPaths)], rolePaths: [...new Set(rolePaths)], confidence, warnings }
+  return { typeNames, rootType, routeListPath: route.path, fields, globalPermissionPaths: [...new Set(permissionPaths)], rolePaths: [...new Set(rolePaths)], confidence, warnings, routeCandidates: candidates.map(item => ({ path: item.path, score: item.score })) }
 }
 
 function chooseRoot(typeNames: string[]) {

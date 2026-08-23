@@ -68,11 +68,33 @@ func TestAnalysisRouteImportFlow(t *testing.T) {
 	}
 	var template model.RouteParseTemplate
 	decodeResponse(t, templateResponse.Body.Bytes(), &template)
+	defaultResponse := requestJSON(router, http.MethodPut, fmt.Sprintf("/api/analysis/projects/%d/default-template", project.ID), token, gin.H{"templateId": template.ID})
+	if defaultResponse.Code != http.StatusOK {
+		t.Fatalf("set default template failed: %d %s", defaultResponse.Code, defaultResponse.Body.String())
+	}
 
 	payload := gin.H{"data": gin.H{"routes": []gin.H{{
 		"id": "users", "name": "用户管理", "path": "/users", "component": "views/users/index.vue",
 		"permissions": []string{"user:list"},
 	}}}}
+	autoPreview := requestJSON(router, http.MethodPost, fmt.Sprintf("/api/analysis/projects/%d/route-imports/preview", project.ID), token, gin.H{"payload": payload})
+	if autoPreview.Code != http.StatusOK || !bytes.Contains(autoPreview.Body.Bytes(), []byte(fmt.Sprintf(`"matchedTemplateId":%d`, template.ID))) {
+		t.Fatalf("automatic template match failed: %d %s", autoPreview.Code, autoPreview.Body.String())
+	}
+	copyResponse := requestJSON(router, http.MethodPost, fmt.Sprintf("/api/analysis/templates/%d/copy", template.ID), token, gin.H{"projectId": project.ID})
+	if copyResponse.Code != http.StatusCreated {
+		t.Fatalf("copy template failed: %d %s", copyResponse.Code, copyResponse.Body.String())
+	}
+	exportResponse := requestJSON(router, http.MethodGet, fmt.Sprintf("/api/analysis/templates/%d/export", template.ID), token, nil)
+	if exportResponse.Code != http.StatusOK || !bytes.Contains(exportResponse.Body.Bytes(), []byte(`"format":"zero-devops-route-template/v1"`)) {
+		t.Fatalf("export template failed: %d %s", exportResponse.Code, exportResponse.Body.String())
+	}
+	var exported any
+	decodeResponse(t, exportResponse.Body.Bytes(), &exported)
+	importResponse := requestJSON(router, http.MethodPost, fmt.Sprintf("/api/analysis/templates/import?projectId=%d", project.ID), token, exported)
+	if importResponse.Code != http.StatusCreated {
+		t.Fatalf("import template failed: %d %s", importResponse.Code, importResponse.Body.String())
+	}
 	previewResponse := requestJSON(router, http.MethodPost, fmt.Sprintf("/api/analysis/projects/%d/route-imports/preview", project.ID), token, gin.H{
 		"templateId": template.ID,
 		"payload":    payload,
@@ -95,6 +117,29 @@ func TestAnalysisRouteImportFlow(t *testing.T) {
 	decodeResponse(t, commitResponse.Body.Bytes(), &snapshot)
 	if snapshot.RouteCount != 1 || snapshot.PermissionCount != 1 || !snapshot.IsCurrent {
 		t.Fatalf("unexpected snapshot: %+v", snapshot)
+	}
+
+	changedPayload := gin.H{"data": gin.H{"routes": []gin.H{
+		{"id": "users", "name": "用户列表", "path": "/users", "component": "views/users/list.vue", "permissions": []string{"user:list"}},
+		{"id": "roles", "name": "角色管理", "path": "/roles", "component": "views/roles/index.vue", "permissions": []string{"role:list"}},
+	}}}
+	secondResponse := requestJSON(router, http.MethodPost, fmt.Sprintf("/api/analysis/projects/%d/route-imports/commit", project.ID), token, gin.H{"templateId": template.ID, "payload": changedPayload})
+	if secondResponse.Code != http.StatusCreated {
+		t.Fatalf("second commit failed: %d %s", secondResponse.Code, secondResponse.Body.String())
+	}
+	var second model.RouteSnapshot
+	decodeResponse(t, secondResponse.Body.Bytes(), &second)
+	diffResponse := requestJSON(router, http.MethodGet, fmt.Sprintf("/api/analysis/projects/%d/route-snapshots/%d/diff?baseSnapshotId=%d", project.ID, second.ID, snapshot.ID), token, nil)
+	if diffResponse.Code != http.StatusOK || !bytes.Contains(diffResponse.Body.Bytes(), []byte(`"addedRoutes":["/roles"]`)) || !bytes.Contains(diffResponse.Body.Bytes(), []byte(`"changedRoutes":["/users"]`)) {
+		t.Fatalf("snapshot diff failed: %d %s", diffResponse.Code, diffResponse.Body.String())
+	}
+	activateResponse := requestJSON(router, http.MethodPost, fmt.Sprintf("/api/analysis/projects/%d/route-snapshots/%d/activate", project.ID, snapshot.ID), token, nil)
+	if activateResponse.Code != http.StatusOK {
+		t.Fatalf("activate snapshot failed: %d %s", activateResponse.Code, activateResponse.Body.String())
+	}
+	deleteResponse := requestJSON(router, http.MethodDelete, fmt.Sprintf("/api/analysis/projects/%d/route-snapshots/%d", project.ID, second.ID), token, nil)
+	if deleteResponse.Code != http.StatusOK {
+		t.Fatalf("delete historical snapshot failed: %d %s", deleteResponse.Code, deleteResponse.Body.String())
 	}
 
 	routesResponse := requestJSON(router, http.MethodGet, fmt.Sprintf("/api/analysis/projects/%d/routes", project.ID), token, nil)

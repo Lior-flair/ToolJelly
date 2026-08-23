@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { message, Modal } from 'ant-design-vue'
-import { CheckCircleFilled, CodeOutlined, DatabaseOutlined, PlusOutlined, SaveOutlined, SearchOutlined } from '@ant-design/icons-vue'
+import { CheckCircleFilled, CodeOutlined, CopyOutlined, DatabaseOutlined, DeleteOutlined, DownloadOutlined, PlusOutlined, SaveOutlined, SearchOutlined, StarFilled, StarOutlined, UploadOutlined } from '@ant-design/icons-vue'
 import { api, messageOf } from '../../api'
 import { inferTemplateFromTypeScript, type TypeScriptSuggestion } from './tsTemplateParser'
 
-type Project = { id: number; name: string; key: string; stack: string }
+type Project = { id: number; name: string; key: string; stack: string; defaultTemplateId?: number }
 type Template = { id: number; projectId?: number; name: string; scene: string; config: string; version: number }
 type ParsedRoute = { externalId: string; parentExternalId: string; name: string; path: string; componentKey: string; permissions: string[]; enabled: boolean }
-type Preview = { routes: ParsedRoute[]; globalPermissions: string[]; roles: string[]; warnings: string[] }
+type Preview = { routes: ParsedRoute[]; globalPermissions: string[]; roles: string[]; warnings: string[]; matchedTemplateId?: number }
 type Snapshot = { id: number; sourceType: string; scope: string; roleLabel: string; routeCount: number; permissionCount: number; isCurrent: boolean; createdAt: string }
 type TemplateForm = {
   routeListPath: string; globalPermissionPaths: string; rolePaths: string; permissionSeparator: string; defaultEnabled: boolean
@@ -40,8 +40,13 @@ const templateMissing = ref(false)
 const typeScriptOpen = ref(false)
 const typeScriptSource = ref('')
 const typeScriptRoot = ref('')
+const typeScriptRoutePath = ref('')
 const typeScriptSuggestion = ref<TypeScriptSuggestion>()
 const typeScriptBusy = ref(false)
+const templateImportInput = ref<HTMLInputElement>()
+const snapshotDiff = ref<{ addedRoutes: string[]; removedRoutes: string[]; changedRoutes: string[]; addedPermissions: string[]; removedPermissions: string[] }>()
+const snapshotDiffOpen = ref(false)
+const manualTemplateDraft = ref(false)
 
 const selectedProject = computed(() => projects.value.find(item => item.id === selectedProjectId.value))
 const projectTemplates = computed(() => templates.value.filter(item => !item.projectId || item.projectId === selectedProjectId.value))
@@ -79,11 +84,12 @@ function loadTemplateConfig(configText: string) {
   })
 }
 
-async function analyzeTypeScript(root = typeScriptRoot.value) {
+async function analyzeTypeScript(root = typeScriptRoot.value, routePath = typeScriptRoutePath.value) {
   typeScriptBusy.value = true
   try {
-    typeScriptSuggestion.value = await inferTemplateFromTypeScript(typeScriptSource.value, root)
+    typeScriptSuggestion.value = await inferTemplateFromTypeScript(typeScriptSource.value, root, routePath)
     typeScriptRoot.value = typeScriptSuggestion.value.rootType
+    typeScriptRoutePath.value = typeScriptSuggestion.value.routeListPath
   } catch (error) { message.error(messageOf(error)) }
   finally { typeScriptBusy.value = false }
 }
@@ -100,6 +106,7 @@ function applyTypeScriptSuggestion() {
     redirect: fields.redirect.join(', '), children: fields.children.join(', '),
   })
   typeScriptOpen.value = false
+  manualTemplateDraft.value = true
   message.success('已将 TypeScript 推断结果填入模板，请使用真实 JSON 预览确认')
 }
 
@@ -147,6 +154,7 @@ function chooseTemplate(template: Template) {
   loadTemplateConfig(template.config)
   preview.value = undefined
   templateMissing.value = false
+  manualTemplateDraft.value = false
 }
 
 async function saveTemplate() {
@@ -161,7 +169,44 @@ async function saveTemplate() {
   }
   await loadProjectData()
   message.success('模板已保存')
+  if (templateMissing.value && payloadText.value.trim()) await previewImport()
   return selectedTemplateId.value
+}
+
+async function copyTemplate() {
+  if (!selectedTemplateId.value || !selectedProjectId.value) return
+  const { data } = await api.post(`/analysis/templates/${selectedTemplateId.value}/copy`, { projectId: selectedProjectId.value, name: `${templateName.value} - 副本` })
+  await loadProjectData(); chooseTemplate(data); message.success('模板副本已创建')
+}
+
+async function setDefaultTemplate() {
+  if (!selectedTemplateId.value || !selectedProjectId.value) return
+  await api.put(`/analysis/projects/${selectedProjectId.value}/default-template`, { templateId: selectedTemplateId.value })
+  await loadProjects(); message.success('已设为项目默认模板')
+}
+
+async function deleteTemplate() {
+  if (!selectedTemplateId.value) return
+  await api.delete(`/analysis/templates/${selectedTemplateId.value}`)
+  resetTemplate(); await loadProjectData(); message.success('模板已删除')
+}
+
+async function exportTemplate() {
+  if (!selectedTemplateId.value) return
+  const { data } = await api.get(`/analysis/templates/${selectedTemplateId.value}/export`)
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
+  const link = document.createElement('a'); link.href = url; link.download = `${templateName.value || 'route-template'}.json`; link.click(); URL.revokeObjectURL(url)
+}
+
+async function importTemplate(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0]
+  if (!file || !selectedProjectId.value) return
+  try {
+    const bundle = JSON.parse(await file.text())
+    const { data } = await api.post('/analysis/templates/import', bundle, { params: { projectId: selectedProjectId.value } })
+    await loadProjectData(); chooseTemplate(data); message.success('模板已导入')
+  } catch (error) { message.error(messageOf(error)) }
+  finally { (event.target as HTMLInputElement).value = '' }
 }
 
 async function previewImport() {
@@ -171,10 +216,16 @@ async function previewImport() {
   try {
     const body = {
       templateId: selectedTemplateId.value || 0,
-      config: selectedTemplateId.value ? undefined : templateConfig(),
+      config: selectedTemplateId.value || (projectTemplates.value.length && !manualTemplateDraft.value) ? undefined : templateConfig(),
       payload: parseJSON(payloadText.value, '响应内容'), sourceType: scene.value, scope: scope.value, roleLabel: roleLabel.value,
     }
     preview.value = (await api.post(`/analysis/projects/${selectedProjectId.value}/route-imports/preview`, body)).data
+    if (preview.value?.matchedTemplateId && !selectedTemplateId.value) {
+      const matched = templates.value.find(item => item.id === preview.value?.matchedTemplateId)
+      if (matched) {
+        selectedTemplateId.value = matched.id; templateName.value = matched.name; scene.value = matched.scene; loadTemplateConfig(matched.config)
+      }
+    }
     message.success(`成功解析 ${preview.value?.routes.length || 0} 条路由`)
   } catch (error) {
     const detail = messageOf(error)
@@ -205,12 +256,31 @@ function resetTemplate() {
   Object.assign(templateForm, createDefaultTemplateForm())
   preview.value = undefined
   templateMissing.value = false
+  manualTemplateDraft.value = true
 }
 
 function removeProject(project: Project) {
   Modal.confirm({ title: `删除“${project.name}”？`, content: '该项目的模板、路由快照和标准化结果会一起删除。', okText: '删除', okType: 'danger', cancelText: '取消', async onOk() {
     await api.delete(`/analysis/projects/${project.id}`); selectedProjectId.value = undefined; await loadProjects(); message.success('项目已删除')
   }})
+}
+
+async function activateSnapshot(snapshot: Snapshot) {
+  if (!selectedProjectId.value || snapshot.isCurrent) return
+  await api.post(`/analysis/projects/${selectedProjectId.value}/route-snapshots/${snapshot.id}/activate`)
+  await loadProjectData(); message.success('历史快照已激活')
+}
+
+async function compareSnapshot(snapshot: Snapshot) {
+  if (!selectedProjectId.value) return
+  snapshotDiff.value = (await api.get(`/analysis/projects/${selectedProjectId.value}/route-snapshots/${snapshot.id}/diff`)).data
+  snapshotDiffOpen.value = true
+}
+
+async function removeSnapshot(snapshot: Snapshot) {
+  if (!selectedProjectId.value || snapshot.isCurrent) return
+  await api.delete(`/analysis/projects/${selectedProjectId.value}/route-snapshots/${snapshot.id}`)
+  await loadProjectData(); message.success('历史快照已删除')
 }
 
 onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
@@ -236,7 +306,7 @@ onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
 
       <div class="analysis-grid">
         <section class="analysis-panel">
-          <header><div><strong>1. 解析模板</strong><small>选择已有模板，或使用通用配置新增</small></div><div class="template-actions"><a-button @click="typeScriptOpen = true"><CodeOutlined />从 TypeScript 生成</a-button><a-button @click="resetTemplate"><PlusOutlined />新增模板</a-button></div></header>
+          <header><div><strong>1. 解析模板</strong><small>未手工选择时按默认、项目、全局模板自动匹配</small></div><div class="template-actions"><a-button @click="typeScriptOpen = true"><CodeOutlined />从 TypeScript 生成</a-button><a-button @click="templateImportInput?.click()"><UploadOutlined />导入</a-button><a-button @click="resetTemplate"><PlusOutlined />新增模板</a-button><input ref="templateImportInput" hidden type="file" accept="application/json,.json" @change="importTemplate" /></div></header>
           <div class="template-chips"><button v-for="item in projectTemplates" :key="item.id" :class="{ active: selectedTemplateId === item.id }" @click="chooseTemplate(item)">{{ item.name }}<small>v{{ item.version }}</small></button></div>
           <label><span>模板名称</span><a-input v-model:value="templateName" /></label>
           <div class="analysis-pair"><label><span>响应场景</span><select v-model="scene"><option value="login_response">登录响应</option><option value="route_response">路由响应</option></select></label><label><span>数据范围</span><select v-model="scope"><option value="role_scoped">当前角色可见</option><option value="full">全量配置</option></select></label></div>
@@ -260,7 +330,7 @@ onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
               <label><span><strong>默认启用状态</strong><small>响应没有状态字段时，是否默认视为启用。</small></span><a-switch v-model:checked="templateForm.defaultEnabled" checked-children="启用" un-checked-children="禁用" /></label>
             </div>
           </div>
-          <a-button block @click="saveTemplate().catch(error => message.error(messageOf(error)))"><SaveOutlined />保存模板</a-button>
+          <div class="template-operations"><a-button type="primary" @click="saveTemplate().catch(error => message.error(messageOf(error)))"><SaveOutlined />保存模板</a-button><a-button :disabled="!selectedTemplateId" @click="setDefaultTemplate"><StarFilled v-if="selectedProject?.defaultTemplateId === selectedTemplateId" /><StarOutlined v-else />设为默认</a-button><a-button :disabled="!selectedTemplateId" @click="copyTemplate"><CopyOutlined />复制</a-button><a-button :disabled="!selectedTemplateId" @click="exportTemplate"><DownloadOutlined />导出</a-button><a-button danger :disabled="!selectedTemplateId" @click="deleteTemplate"><DeleteOutlined />删除</a-button></div>
         </section>
 
         <section class="analysis-panel">
@@ -277,7 +347,7 @@ onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
         <div class="route-preview-table"><div class="route-preview-head"><span>路由</span><span>组件</span><span>权限</span><span>状态</span></div><div v-for="route in preview.routes" :key="`${route.externalId}-${route.path}`"><span><strong>{{ route.name || '未命名' }}</strong><small>{{ route.path }}</small></span><code>{{ route.componentKey || '—' }}</code><span>{{ route.permissions.join(', ') || '—' }}</span><i :class="{ enabled: route.enabled }">{{ route.enabled ? '启用' : '禁用' }}</i></div></div>
       </section>
 
-      <section v-if="snapshots.length" class="analysis-snapshots"><header><strong>导入快照</strong><small>失败解析不会覆盖当前生效版本</small></header><div><article v-for="snapshot in snapshots" :key="snapshot.id"><span :class="{ current: snapshot.isCurrent }">{{ snapshot.isCurrent ? '当前' : '历史' }}</span><strong>{{ snapshot.routeCount }} 条路由</strong><small>{{ snapshot.sourceType }} · {{ snapshot.roleLabel || snapshot.scope }} · {{ new Date(snapshot.createdAt).toLocaleString() }}</small></article></div></section>
+      <section v-if="snapshots.length" class="analysis-snapshots"><header><strong>导入快照</strong><small>可比较差异或恢复历史快照；当前版本不能删除</small></header><div><article v-for="snapshot in snapshots" :key="snapshot.id"><span :class="{ current: snapshot.isCurrent }">{{ snapshot.isCurrent ? '当前' : '历史' }}</span><strong>{{ snapshot.routeCount }} 条路由 · {{ snapshot.permissionCount }} 个权限</strong><small>{{ snapshot.sourceType }} · {{ snapshot.roleLabel || snapshot.scope }} · {{ new Date(snapshot.createdAt).toLocaleString() }}</small><div><a-button size="small" @click="compareSnapshot(snapshot)">查看差异</a-button><a-button v-if="!snapshot.isCurrent" size="small" @click="activateSnapshot(snapshot)">激活</a-button><a-button v-if="!snapshot.isCurrent" size="small" danger @click="removeSnapshot(snapshot)">删除</a-button></div></article></div></section>
     </main>
     <main v-else class="analysis-empty"><DatabaseOutlined /><h2>创建分析项目后开始</h2><p>项目与服务器相互独立，无需连接 SSH。</p></main>
 
@@ -286,6 +356,7 @@ onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
       <label class="typescript-source"><span>TypeScript 类型定义</span><a-textarea v-model:value="typeScriptSource" :rows="14" class="analysis-code-input" spellcheck="false" placeholder="interface LoginResponse { data: { menus: MenuItem[] } }&#10;interface MenuItem { path: string; children?: MenuItem[] }" /></label>
       <div class="typescript-toolbar">
         <label v-if="typeScriptSuggestion"><span>根响应类型</span><a-select v-model:value="typeScriptRoot" :options="typeScriptSuggestion.typeNames.map(name => ({ label: name, value: name }))" style="min-width: 220px" @change="analyzeTypeScript(String($event))" /></label>
+        <label v-if="typeScriptSuggestion?.routeCandidates.length"><span>路由数组候选</span><a-select v-model:value="typeScriptRoutePath" :options="typeScriptSuggestion.routeCandidates.map(item => ({ label: `${item.path}（评分 ${item.score}）`, value: item.path }))" style="min-width: 250px" @change="analyzeTypeScript(typeScriptRoot, String($event))" /></label>
         <a-button type="primary" :loading="typeScriptBusy" @click="analyzeTypeScript()"><SearchOutlined />分析类型</a-button>
       </div>
       <section v-if="typeScriptSuggestion" class="typescript-result">
@@ -294,6 +365,9 @@ onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
         <div class="typescript-mappings"><span><small>路由地址</small>{{ typeScriptSuggestion.fields.path.join(', ') || '未识别' }}</span><span><small>子路由</small>{{ typeScriptSuggestion.fields.children.join(', ') || '未识别' }}</span><span><small>组件</small>{{ typeScriptSuggestion.fields.component.join(', ') || '未识别' }}</span><span><small>权限</small>{{ typeScriptSuggestion.fields.permissions.join(', ') || '未识别' }}</span></div>
         <a-button type="primary" size="large" block @click="applyTypeScriptSuggestion">确认并填入模板表格</a-button>
       </section>
+    </a-modal>
+    <a-modal v-model:open="snapshotDiffOpen" title="路由快照差异" :footer="null" class="typescript-template-modal">
+      <div v-if="snapshotDiff" class="snapshot-diff-grid"><section><strong>新增路由</strong><span v-for="item in snapshotDiff.addedRoutes" :key="item">+ {{ item }}</span><small v-if="!snapshotDiff.addedRoutes.length">无</small></section><section><strong>删除路由</strong><span v-for="item in snapshotDiff.removedRoutes" :key="item">- {{ item }}</span><small v-if="!snapshotDiff.removedRoutes.length">无</small></section><section><strong>变更路由</strong><span v-for="item in snapshotDiff.changedRoutes" :key="item">~ {{ item }}</span><small v-if="!snapshotDiff.changedRoutes.length">无</small></section><section><strong>权限变化</strong><span v-for="item in snapshotDiff.addedPermissions" :key="`+${item}`">+ {{ item }}</span><span v-for="item in snapshotDiff.removedPermissions" :key="`-${item}`">- {{ item }}</span><small v-if="!snapshotDiff.addedPermissions.length && !snapshotDiff.removedPermissions.length">无</small></section></div>
     </a-modal>
   </section>
 </template>

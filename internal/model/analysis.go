@@ -60,3 +60,14 @@ type RoutePermission struct {
 	Code              string `gorm:"not null;index" json:"code"`
 	ObservedRolesJSON string `gorm:"type:text" json:"observedRoles"`
 }
+
+type PageRouteMapping struct {
+	ID              uint      `gorm:"primaryKey" json:"id"`
+	ProjectID       uint      `gorm:"not null;index" json:"projectId"`
+	PageKey         string    `gorm:"not null;index" json:"pageKey"`
+	RouteExternalID string    `gorm:"index" json:"routeExternalId"`
+	RoutePath       string    `gorm:"index" json:"routePath"`
+	Source          string    `gorm:"not null;default:manual" json:"source"`
+	CreatedAt       time.Time `json:"createdAt"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+}

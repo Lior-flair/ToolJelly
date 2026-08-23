@@ -247,12 +247,23 @@ func (a *API) previewRouteImport(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "valid JSON payload is required")
 		return
 	}
-	result, _, err := a.parseRouteInput(input)
+	var result analysiscore.Result
+	var templateID uint
+	var err error
+	if input.TemplateID == 0 && len(input.Config) == 0 && c.Param("projectId") != "" {
+		projectID, paramOK := uintParam(c, "projectId")
+		if !paramOK {
+			return
+		}
+		result, templateID, err = a.matchProjectTemplate(projectID, input.Payload)
+	} else {
+		result, templateID, err = a.parseRouteInput(input)
+	}
 	if err != nil {
 		fail(c, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
-	c.JSON(http.StatusOK, result)
+	c.JSON(http.StatusOK, gin.H{"routes": result.Routes, "globalPermissions": result.GlobalPermissions, "roles": result.Roles, "warnings": result.Warnings, "matchedTemplateId": templateID})
 }
 
 func (a *API) commitRouteImport(c *gin.Context) {
