@@ -18,16 +18,18 @@ import (
 )
 
 type API struct {
-	DB       *gorm.DB
-	Cipher   *appcrypto.Cipher
-	SSH      *sshmanager.Manager
-	Static   http.FileSystem
-	checkMu  sync.Mutex
-	checks   map[uint]nginxCheck
-	uploadMu sync.Mutex
-	uploads  map[string]*uploadSession
-	adminMu  sync.Mutex
-	sessions map[string]time.Time
+	DB               *gorm.DB
+	Cipher           *appcrypto.Cipher
+	SSH              *sshmanager.Manager
+	Static           http.FileSystem
+	checkMu          sync.Mutex
+	checks           map[uint]nginxCheck
+	uploadMu         sync.Mutex
+	uploads          map[string]*uploadSession
+	analysisUploadMu sync.Mutex
+	analysisUploads  map[string]*uploadSession
+	adminMu          sync.Mutex
+	sessions         map[string]time.Time
 }
 
 type nginxCheck struct {
@@ -39,7 +41,7 @@ type nginxCheck struct {
 func New(database *gorm.DB, cipher *appcrypto.Cipher, manager *sshmanager.Manager) *API {
 	return &API{
 		DB: database, Cipher: cipher, SSH: manager,
-		checks: make(map[uint]nginxCheck), uploads: make(map[string]*uploadSession),
+		checks: make(map[uint]nginxCheck), uploads: make(map[string]*uploadSession), analysisUploads: make(map[string]*uploadSession),
 		sessions: make(map[string]time.Time),
 	}
 }
@@ -103,6 +105,12 @@ func (a *API) Router() *gin.Engine {
 	analysis.GET("/projects/:projectId/route-snapshots/:snapshotId/diff", a.diffRouteSnapshot)
 	analysis.DELETE("/projects/:projectId/route-snapshots/:snapshotId", a.deleteRouteSnapshot)
 	analysis.GET("/projects/:projectId/routes", a.listImportedRoutes)
+	analysis.POST("/projects/:projectId/scans/uploads", a.startAnalysisScanUpload)
+	analysis.POST("/projects/:projectId/scans/uploads/:uploadId/files", a.uploadAnalysisScanFile)
+	analysis.DELETE("/projects/:projectId/scans/uploads/:uploadId", a.cancelAnalysisScanUpload)
+	analysis.POST("/projects/:projectId/scans", a.runAnalysisScan)
+	analysis.GET("/projects/:projectId/scans", a.listAnalysisScans)
+	analysis.GET("/scans/:scanId", a.getAnalysisScan)
 
 	r.NoRoute(func(c *gin.Context) {
 		if a.Static == nil {

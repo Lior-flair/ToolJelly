@@ -1,0 +1,389 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"zero-devops-shell/internal/model"
+
+	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+)
+
+//go:embed scanner/scanner.mjs
+var sourceScannerFiles embed.FS
+
+const maxAnalysisUploadBytes = int64(500 << 20)
+
+type scannerOutput struct {
+	Units []struct {
+		Path, Kind string
+		Imports    []string
+	} `json:"units"`
+	Usages []struct {
+		File, Method, Path, Raw, Status, Evidence string
+		Line                                      int
+		Dynamic                                   bool
+	} `json:"usages"`
+	Routes []struct {
+		File, Path, Component, Name, Status string
+		Line                                int
+	} `json:"routes"`
+	Permissions []struct {
+		File, Code, Status string
+		Line               int
+	} `json:"permissions"`
+	Warnings []string `json:"warnings"`
+}
+
+func randomUploadID() (string, error) {
+	buffer := make([]byte, 20)
+	if _, err := rand.Read(buffer); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buffer), nil
+}
+
+func (a *API) startAnalysisScanUpload(c *gin.Context) {
+	projectID, ok := uintParam(c, "projectId")
+	if !ok {
+		return
+	}
+	var count int64
+	a.DB.Model(&model.AnalysisProject{}).Where("id = ?", projectID).Count(&count)
+	if count == 0 {
+		fail(c, http.StatusNotFound, "project not found")
+		return
+	}
+	id, err := randomUploadID()
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "could not create scan upload")
+		return
+	}
+	directory, err := os.MkdirTemp("", "zero-devops-analysis-"+id+"-")
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "could not create scan workspace")
+		return
+	}
+	session := &uploadSession{ID: id, ServerID: projectID, Directory: directory, CreatedAt: time.Now()}
+	a.analysisUploadMu.Lock()
+	for oldID, old := range a.analysisUploads {
+		if time.Since(old.CreatedAt) > time.Hour {
+			cleanupUploadDirectory(old.Directory)
+			delete(a.analysisUploads, oldID)
+		}
+	}
+	a.analysisUploads[id] = session
+	a.analysisUploadMu.Unlock()
+	c.JSON(http.StatusCreated, gin.H{"uploadId": id})
+}
+
+func (a *API) uploadAnalysisScanFile(c *gin.Context) {
+	projectID, ok := uintParam(c, "projectId")
+	if !ok {
+		return
+	}
+	uploadID := c.Param("uploadId")
+	a.analysisUploadMu.Lock()
+	session := a.analysisUploads[uploadID]
+	a.analysisUploadMu.Unlock()
+	if session == nil || session.ServerID != projectID || time.Since(session.CreatedAt) > time.Hour {
+		fail(c, http.StatusNotFound, "scan upload not found or expired")
+		return
+	}
+	relative, err := safeRelativeArtifactPath(c.PostForm("path"))
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	header, err := c.FormFile("file")
+	if err != nil {
+		fail(c, http.StatusBadRequest, "file is required")
+		return
+	}
+	var currentSize int64
+	for _, file := range session.Files {
+		currentSize += file.Size
+	}
+	if header.Size < 0 || currentSize+header.Size > maxAnalysisUploadBytes {
+		fail(c, http.StatusRequestEntityTooLarge, "analysis source exceeds 500 MB")
+		return
+	}
+	source, err := header.Open()
+	if err != nil {
+		fail(c, http.StatusBadRequest, "could not read source file")
+		return
+	}
+	defer source.Close()
+	target := filepath.Join(session.Directory, filepath.FromSlash(relative))
+	check, relErr := filepath.Rel(session.Directory, target)
+	if relErr != nil || check == ".." || strings.HasPrefix(check, ".."+string(os.PathSeparator)) {
+		fail(c, http.StatusBadRequest, "unsafe source path")
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
+		fail(c, http.StatusInternalServerError, "could not stage source folder")
+		return
+	}
+	output, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "could not stage source file")
+		return
+	}
+	written, copyErr := io.Copy(output, source)
+	closeErr := output.Close()
+	if copyErr != nil || closeErr != nil {
+		fail(c, http.StatusInternalServerError, "could not finish source upload")
+		return
+	}
+	a.analysisUploadMu.Lock()
+	if active := a.analysisUploads[uploadID]; active != nil {
+		active.Files = append(active.Files, stagedArtifact{RelativePath: relative, LocalPath: target, Size: written})
+	}
+	a.analysisUploadMu.Unlock()
+	c.JSON(http.StatusCreated, gin.H{"path": relative, "size": written})
+}
+
+func (a *API) cancelAnalysisScanUpload(c *gin.Context) {
+	projectID, ok := uintParam(c, "projectId")
+	if !ok {
+		return
+	}
+	uploadID := c.Param("uploadId")
+	a.analysisUploadMu.Lock()
+	session := a.analysisUploads[uploadID]
+	if session != nil && session.ServerID == projectID {
+		delete(a.analysisUploads, uploadID)
+	} else {
+		session = nil
+	}
+	a.analysisUploadMu.Unlock()
+	if session == nil {
+		fail(c, http.StatusNotFound, "scan upload not found")
+		return
+	}
+	cleanupUploadDirectory(session.Directory)
+	c.JSON(http.StatusOK, gin.H{"cancelled": true})
+}
+
+func (a *API) takeAnalysisUpload(projectID uint, uploadID string) (*uploadSession, error) {
+	a.analysisUploadMu.Lock()
+	defer a.analysisUploadMu.Unlock()
+	session := a.analysisUploads[uploadID]
+	if session == nil || session.ServerID != projectID || time.Since(session.CreatedAt) > time.Hour {
+		return nil, errors.New("scan upload not found or expired")
+	}
+	delete(a.analysisUploads, uploadID)
+	return session, nil
+}
+
+func (a *API) runAnalysisScan(c *gin.Context) {
+	projectID, ok := uintParam(c, "projectId")
+	if !ok {
+		return
+	}
+	var input struct {
+		UploadID string `json:"uploadId"`
+	}
+	if c.ShouldBindJSON(&input) != nil || input.UploadID == "" {
+		fail(c, http.StatusBadRequest, "uploadId is required")
+		return
+	}
+	session, err := a.takeAnalysisUpload(projectID, input.UploadID)
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	defer cleanupUploadDirectory(session.Directory)
+	scan := model.AnalysisScan{ProjectID: projectID, Status: "running", CreatedAt: time.Now()}
+	if err := a.DB.Create(&scan).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.Header("Content-Type", "application/x-ndjson; charset=utf-8")
+	c.Header("Cache-Control", "no-cache")
+	c.Status(http.StatusOK)
+	emit := func(event taskEvent) {
+		payload, _ := json.Marshal(event)
+		_, _ = c.Writer.Write(append(payload, '\n'))
+		c.Writer.Flush()
+	}
+	failScan := func(stage string, cause error) {
+		message := cause.Error()
+		if len(message) > 1000 {
+			message = message[:1000]
+		}
+		now := time.Now()
+		a.DB.Model(&scan).Updates(map[string]any{"status": "error", "error_message": message, "completed_at": &now})
+		emit(taskEvent{Type: "stage", Stage: stage, Status: "error", Message: message})
+	}
+	emit(taskEvent{Type: "stage", Stage: "extract", Status: "running", Message: "正在安全准备只读源码"})
+	sourceRoot := session.Directory
+	for _, file := range session.Files {
+		if strings.EqualFold(filepath.Ext(file.RelativePath), ".zip") {
+			sourceRoot = filepath.Join(session.Directory, "source")
+			err = extractZIPSecurelyWithProgress(file.LocalPath, sourceRoot, func(current, total, loaded, totalBytes int64, currentPath string) {
+				emit(taskEvent{Type: "progress", Stage: "extract", Status: "running", Current: current, Total: total, LoadedBytes: loaded, TotalBytes: totalBytes, Path: currentPath})
+			})
+			if err != nil {
+				failScan("extract", err)
+				return
+			}
+			break
+		}
+	}
+	emit(taskEvent{Type: "stage", Stage: "extract", Status: "done", Message: "安全解压完成，未执行任何项目脚本"})
+	emit(taskEvent{Type: "stage", Stage: "scan", Status: "running", Message: "正在解析 Vue、TypeScript 和 JavaScript"})
+	result, err := executeSourceScanner(c.Request.Context(), session.Directory, sourceRoot)
+	if err != nil {
+		failScan("scan", err)
+		return
+	}
+	emit(taskEvent{Type: "stage", Stage: "scan", Status: "done", Message: fmt.Sprintf("已解析 %d 个代码单元和 %d 个接口调用", len(result.Units), len(result.Usages))})
+	emit(taskEvent{Type: "stage", Stage: "persist", Status: "running", Message: "正在保存关系、路径和行号"})
+	if err := a.persistAnalysisScan(&scan, result); err != nil {
+		failScan("persist", err)
+		return
+	}
+	emit(taskEvent{Type: "stage", Stage: "persist", Status: "done", Message: "扫描结果已保存，临时源码即将删除"})
+	emit(taskEvent{Type: "stage", Stage: "complete", Status: "done", Message: "源码扫描完成"})
+}
+
+func executeSourceScanner(ctx context.Context, taskDir, sourceRoot string) (scannerOutput, error) {
+	var result scannerOutput
+	runtime, err := prepareNodeRuntime(taskDir)
+	if err != nil {
+		return result, err
+	}
+	script, err := sourceScannerFiles.ReadFile("scanner/scanner.mjs")
+	if err != nil {
+		return result, err
+	}
+	scriptPath := filepath.Join(taskDir, "scanner.mjs")
+	resultPath := filepath.Join(taskDir, "scanner-result.json")
+	if err := os.WriteFile(scriptPath, script, 0600); err != nil {
+		return result, err
+	}
+	command := exec.CommandContext(ctx, runtime.nodePath, scriptPath, sourceRoot, resultPath)
+	command.Dir = taskDir
+	command.Env = isolatedBuildEnvironment(taskDir, runtime)
+	configureHiddenProcess(command)
+	configureProcessCancellation(command)
+	if output, err := command.CombinedOutput(); err != nil {
+		return result, fmt.Errorf("source scanner failed: %w: %s", err, commandOutputSummary(string(output)))
+	}
+	content, err := os.ReadFile(resultPath)
+	if err != nil {
+		return result, err
+	}
+	if len(content) > 100<<20 {
+		return result, errors.New("scanner result exceeds 100 MB")
+	}
+	if err := json.Unmarshal(content, &result); err != nil {
+		return result, fmt.Errorf("invalid scanner result: %w", err)
+	}
+	return result, nil
+}
+
+func (a *API) persistAnalysisScan(scan *model.AnalysisScan, output scannerOutput) error {
+	return a.DB.Transaction(func(tx *gorm.DB) error {
+		unitIDs := map[string]uint{}
+		for _, parsed := range output.Units {
+			imports, _ := json.Marshal(parsed.Imports)
+			unit := model.AnalysisCodeUnit{ScanID: scan.ID, ProjectID: scan.ProjectID, Path: parsed.Path, Kind: parsed.Kind, ImportsJSON: string(imports)}
+			if err := tx.Create(&unit).Error; err != nil {
+				return err
+			}
+			unitIDs[parsed.Path] = unit.ID
+		}
+		endpointIDs := map[string]uint{}
+		for _, parsed := range output.Usages {
+			key := parsed.Method + " " + parsed.Path
+			endpointID := endpointIDs[key]
+			if endpointID == 0 {
+				endpoint := model.AnalysisEndpoint{ScanID: scan.ID, ProjectID: scan.ProjectID, Method: parsed.Method, Path: parsed.Path, Dynamic: parsed.Dynamic}
+				if err := tx.Create(&endpoint).Error; err != nil {
+					return err
+				}
+				endpointID = endpoint.ID
+				endpointIDs[key] = endpointID
+			}
+			confidence := .95
+			if parsed.Dynamic {
+				confidence = .7
+			}
+			if parsed.Status == "commented" {
+				confidence = .9
+			}
+			usage := model.AnalysisUsage{ScanID: scan.ID, ProjectID: scan.ProjectID, EndpointID: endpointID, UnitID: unitIDs[parsed.File], File: parsed.File, Line: parsed.Line, Status: parsed.Status, Evidence: parsed.Evidence, Expression: parsed.Raw, Confidence: confidence}
+			if err := tx.Create(&usage).Error; err != nil {
+				return err
+			}
+		}
+		for _, parsed := range output.Routes {
+			route := model.AnalysisLocalRoute{ScanID: scan.ID, ProjectID: scan.ProjectID, File: parsed.File, Line: parsed.Line, Path: parsed.Path, Name: parsed.Name, ComponentKey: parsed.Component, Status: parsed.Status}
+			if err := tx.Create(&route).Error; err != nil {
+				return err
+			}
+		}
+		for _, parsed := range output.Permissions {
+			condition := model.AnalysisCondition{ScanID: scan.ID, ProjectID: scan.ProjectID, File: parsed.File, Line: parsed.Line, Kind: "permission", Value: parsed.Code, Status: parsed.Status}
+			if err := tx.Create(&condition).Error; err != nil {
+				return err
+			}
+		}
+		now := time.Now()
+		pages := 0
+		for _, unit := range output.Units {
+			if unit.Kind == "page" {
+				pages++
+			}
+		}
+		scan.Status = "complete"
+		scan.FileCount = len(output.Units)
+		scan.PageCount = pages
+		scan.EndpointCount = len(endpointIDs)
+		scan.UsageCount = len(output.Usages)
+		scan.WarningCount = len(output.Warnings)
+		scan.CompletedAt = &now
+		return tx.Model(scan).Updates(map[string]any{"status": scan.Status, "file_count": scan.FileCount, "page_count": pages, "endpoint_count": scan.EndpointCount, "usage_count": scan.UsageCount, "warning_count": scan.WarningCount, "completed_at": &now}).Error
+	})
+}
+
+func (a *API) listAnalysisScans(c *gin.Context) {
+	projectID, ok := uintParam(c, "projectId")
+	if !ok {
+		return
+	}
+	var scans []model.AnalysisScan
+	if err := a.DB.Where("project_id = ?", projectID).Order("created_at desc").Find(&scans).Error; err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, scans)
+}
+
+func (a *API) getAnalysisScan(c *gin.Context) {
+	scanID, ok := uintParam(c, "scanId")
+	if !ok {
+		return
+	}
+	var scan model.AnalysisScan
+	if a.DB.First(&scan, scanID).Error != nil {
+		fail(c, http.StatusNotFound, "scan not found")
+		return
+	}
+	c.JSON(http.StatusOK, scan)
+}
