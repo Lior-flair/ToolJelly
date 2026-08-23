@@ -8,6 +8,7 @@ import {
   CheckOutlined,
   CloudServerOutlined,
   CodeOutlined,
+  DatabaseOutlined,
   DisconnectOutlined,
   FileTextOutlined,
   PlusOutlined,
@@ -17,6 +18,7 @@ import {
 } from '@ant-design/icons-vue'
 import { api, messageOf } from '../api'
 import NginxCodeEditor from './NginxCodeEditor.vue'
+import AnalysisWorkspace from './analysis/AnalysisWorkspace.vue'
 import type { NginxBlock, NginxConfigFile, ProxyLocation, Server } from '../types'
 
 type ProxyDraft = {
@@ -34,7 +36,7 @@ type ProxyDraft = {
 const props = defineProps<{ server?: Server }>()
 const emit = defineEmits<{ back: []; connect: []; disconnect: [] }>()
 
-const activeTab = ref('services')
+const activeTab = ref('analysis')
 const services = ref<NginxBlock[]>([])
 const files = ref<NginxConfigFile[]>([])
 const selectedServiceKey = ref('')
@@ -369,6 +371,10 @@ async function reloadConfiguration() {
     <a-alert v-if="checkOutput" class="nginx-check-output" :type="checkState === 'error' ? 'error' : 'success'" show-icon :message="checkState === 'success' ? 'nginx -t 检查通过，可安全重载' : 'nginx -t 检查失败，已禁止重载'" :description="checkOutput" />
 
     <a-tabs v-model:active-key="activeTab" class="developer-tabs developer-page-tabs">
+      <a-tab-pane key="analysis">
+        <template #tab><span><DatabaseOutlined />接口影响分析</span></template>
+        <AnalysisWorkspace />
+      </a-tab-pane>
       <a-tab-pane key="services">
         <template #tab><span><ApiOutlined />Nginx 服务列表</span></template>
         <div v-if="!server" class="developer-connect-empty glass-panel">

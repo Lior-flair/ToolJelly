@@ -77,6 +77,20 @@ func (a *API) Router() *gin.Engine {
 	api.POST("/servers/:id/deploy/uploads", a.startUpload)
 	api.POST("/servers/:id/deploy/uploads/:uploadId/files", a.uploadFile)
 	api.POST("/servers/:id/deploy", a.deploy)
+	analysis := api.Group("/analysis", a.admin())
+	analysis.GET("/projects", a.listAnalysisProjects)
+	analysis.POST("/projects", a.createAnalysisProject)
+	analysis.PUT("/projects/:projectId", a.updateAnalysisProject)
+	analysis.DELETE("/projects/:projectId", a.deleteAnalysisProject)
+	analysis.GET("/templates", a.listAnalysisTemplates)
+	analysis.POST("/templates", a.createAnalysisTemplate)
+	analysis.PUT("/templates/:templateId", a.updateAnalysisTemplate)
+	analysis.DELETE("/templates/:templateId", a.deleteAnalysisTemplate)
+	analysis.POST("/templates/preview", a.previewRouteImport)
+	analysis.POST("/projects/:projectId/route-imports/preview", a.previewRouteImport)
+	analysis.POST("/projects/:projectId/route-imports/commit", a.commitRouteImport)
+	analysis.GET("/projects/:projectId/route-snapshots", a.listRouteSnapshots)
+	analysis.GET("/projects/:projectId/routes", a.listImportedRoutes)
 
 	r.NoRoute(func(c *gin.Context) {
 		if a.Static == nil {
@@ -130,6 +144,15 @@ func idParam(c *gin.Context) (uint, bool) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil || id == 0 {
 		fail(c, http.StatusBadRequest, "invalid server id")
+		return 0, false
+	}
+	return uint(id), true
+}
+
+func uintParam(c *gin.Context, name string) (uint, bool) {
+	id, err := strconv.ParseUint(c.Param(name), 10, 64)
+	if err != nil || id == 0 {
+		fail(c, http.StatusBadRequest, "invalid "+name)
 		return 0, false
 	}
 	return uint(id), true

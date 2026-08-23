@@ -480,6 +480,62 @@ button:focus-visible,
 .developer-connect-empty > span { display: grid; width: 64px; height: 64px; margin-bottom: 18px; place-items: center; color: #aca2ff; font-size: 28px; border-radius: 18px; background: rgba(139,124,255,.1); }
 .developer-connect-empty h2 { margin: 0; font-size: var(--font-lg); }
 .developer-connect-empty p { max-width: 520px; margin: 10px 0 24px; color: var(--muted); font-size: var(--font-sm); line-height: 1.7; }
+.analysis-workspace { display: grid; grid-template-columns: 250px minmax(0,1fr); min-height: 650px; overflow: hidden; border: 1px solid var(--border); border-radius: 18px; background: rgba(255,255,255,.018); }
+.analysis-projects { padding: 16px; border-right: 1px solid var(--border); background: rgba(255,255,255,.018); }
+.analysis-projects > header { margin: 2px 2px 14px; }
+.analysis-projects > header div, .analysis-projects > button > span:nth-child(2), .analysis-heading > div, .analysis-panel header div, .analysis-preview header div, .analysis-snapshots header { display: flex; min-width: 0; flex-direction: column; }
+.analysis-projects > header small, .analysis-heading small { color: #9187db; font-size: 12px; font-weight: 700; letter-spacing: .1em; }
+.analysis-projects > header strong { margin-top: 3px; font-size: 18px; }
+.analysis-projects > button { display: grid; width: 100%; grid-template-columns: 34px minmax(0,1fr) 20px; margin-bottom: 7px; padding: 10px; align-items: center; gap: 8px; color: var(--muted); text-align: left; border: 1px solid transparent; border-radius: 12px; background: transparent; cursor: pointer; }
+.analysis-projects > button:hover, .analysis-projects > button.active { color: var(--text); border-color: rgba(139,124,255,.22); background: rgba(139,124,255,.09); }
+.analysis-projects > button > span:first-child { display: grid; width: 32px; height: 32px; place-items: center; color: #aca2ff; border-radius: 9px; background: rgba(139,124,255,.1); }
+.analysis-projects > button strong { overflow: hidden; font-size: 14px; text-overflow: ellipsis; white-space: nowrap; }
+.analysis-projects > button small { overflow: hidden; margin-top: 2px; color: var(--quiet); font: 12px/1.4 ui-monospace, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.analysis-projects > button i { display: grid; width: 20px; height: 20px; place-items: center; color: transparent; font-size: 18px; font-style: normal; border-radius: 6px; }
+.analysis-projects > button:hover i { color: var(--quiet); }
+.analysis-projects > button i:hover { color: var(--danger); background: rgba(255,123,139,.1); }
+.analysis-project-form { display: grid; margin-top: 18px; padding-top: 18px; gap: 9px; border-top: 1px solid var(--border); }
+.analysis-main { min-width: 0; padding: 22px; overflow: auto; }
+.analysis-heading { display: flex; margin-bottom: 20px; align-items: center; justify-content: space-between; gap: 18px; }
+.analysis-heading h2 { margin: 4px 0 2px; font-size: 24px; }
+.analysis-heading p { margin: 0; color: var(--muted); font-size: 14px; }
+.analysis-heading > span { display: inline-flex; padding: 8px 11px; align-items: center; gap: 7px; color: var(--success); font-size: 12px; border: 1px solid rgba(94,230,168,.18); border-radius: 999px; background: rgba(94,230,168,.06); }
+.analysis-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 16px; align-items: start; }
+.analysis-panel, .analysis-preview, .analysis-snapshots { padding: 18px; border: 1px solid var(--border); border-radius: 16px; background: rgba(255,255,255,.02); }
+.analysis-panel > header, .analysis-preview > header { display: flex; margin-bottom: 15px; align-items: center; justify-content: space-between; gap: 12px; }
+.analysis-panel header strong, .analysis-preview header strong, .analysis-snapshots header strong { font-size: 16px; }
+.analysis-panel header small, .analysis-preview header small, .analysis-snapshots header small { margin-top: 3px; color: var(--quiet); font-size: 12px; }
+.analysis-panel > label, .analysis-pair label { display: flex; margin: 12px 0; gap: 7px; flex-direction: column; }
+.analysis-panel label > span { color: var(--muted); font-size: 13px; font-weight: 600; }
+.analysis-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.analysis-pair select { height: 44px; padding: 0 12px; color: var(--text); border: 1px solid var(--border-strong); border-radius: 10px; outline: 0; background: #111420; }
+.analysis-pair select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(139,124,255,.15); }
+.analysis-code-input { color: #bfc6d6 !important; font: 13px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace !important; background: #090b12 !important; }
+.template-chips { display: flex; margin: 0 0 8px; gap: 7px; flex-wrap: wrap; }
+.template-chips button { display: inline-flex; min-height: 34px; padding: 0 10px; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; border: 1px solid var(--border); border-radius: 9px; background: rgba(255,255,255,.025); cursor: pointer; }
+.template-chips button.active { color: #dcd7ff; border-color: rgba(139,124,255,.35); background: rgba(139,124,255,.1); }
+.template-chips small { color: var(--quiet); font-size: 12px; }
+.analysis-preview, .analysis-snapshots { margin-top: 16px; }
+.route-preview-table { margin-top: 14px; overflow: auto; border: 1px solid var(--border); border-radius: 12px; }
+.route-preview-table > div { display: grid; min-width: 720px; grid-template-columns: 1.25fr 1fr 1fr 70px; padding: 11px 12px; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; border-bottom: 1px solid var(--border); }
+.route-preview-table > div:last-child { border-bottom: 0; }
+.route-preview-table .route-preview-head { color: var(--quiet); font-size: 12px; font-weight: 700; background: rgba(255,255,255,.025); }
+.route-preview-table span { display: flex; min-width: 0; flex-direction: column; }
+.route-preview-table strong { color: #e7e7ef; font-size: 14px; }
+.route-preview-table small { margin-top: 2px; color: var(--quiet); font: 12px ui-monospace, monospace; }
+.route-preview-table code { overflow: hidden; color: #aaa2e8; font: 12px ui-monospace, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.route-preview-table i { color: var(--quiet); font-size: 12px; font-style: normal; }
+.route-preview-table i.enabled { color: var(--success); }
+.analysis-snapshots > div { display: grid; margin-top: 12px; gap: 8px; }
+.analysis-snapshots article { display: grid; grid-template-columns: 48px 100px 1fr; padding: 10px 12px; align-items: center; gap: 10px; border: 1px solid var(--border); border-radius: 10px; }
+.analysis-snapshots article span { color: var(--quiet); font-size: 12px; }
+.analysis-snapshots article span.current { color: var(--success); }
+.analysis-snapshots article strong { font-size: 13px; }
+.analysis-snapshots article small { color: var(--quiet); font-size: 12px; }
+.analysis-empty { display: flex; min-height: 600px; align-items: center; justify-content: center; color: var(--quiet); text-align: center; flex-direction: column; }
+.analysis-empty > svg { margin-bottom: 14px; color: #8f86d8; font-size: 36px; }
+.analysis-empty h2 { margin: 0; color: var(--text); font-size: 20px; }
+.analysis-empty p { margin-top: 8px; font-size: 14px; }
 .check-status { display: inline-flex; align-items: center; gap: 6px; color: var(--danger); font-size: 12px; }
 .check-status.success { color: var(--success); }
 .nginx-check-output { flex: none; margin-bottom: 10px; }
@@ -594,6 +650,10 @@ button:focus-visible,
 .ant-popover-inner { border: 1px solid var(--border); background: rgba(20,22,34,.98) !important; backdrop-filter: blur(20px); }
 
 @media (max-width: 760px) {
+  .analysis-workspace { grid-template-columns: 1fr; }
+  .analysis-projects { border-right: 0; border-bottom: 1px solid var(--border); }
+  .analysis-grid { grid-template-columns: 1fr; }
+  .analysis-main { padding: 14px; }
   .topbar { width: calc(100% - 28px); margin-top: 14px; }
   .brand-button small { display: none; }
   .server-control { min-width: 0; padding-left: 10px; }
