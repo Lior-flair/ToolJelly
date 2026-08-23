@@ -503,6 +503,7 @@ button:focus-visible,
 .analysis-grid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 16px; align-items: start; }
 .analysis-panel, .analysis-preview, .analysis-snapshots { padding: 18px; border: 1px solid var(--border); border-radius: 16px; background: rgba(255,255,255,.02); }
 .analysis-panel > header, .analysis-preview > header { display: flex; margin-bottom: 15px; align-items: center; justify-content: space-between; gap: 12px; }
+.template-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .analysis-panel header strong, .analysis-preview header strong, .analysis-snapshots header strong { font-size: 16px; }
 .analysis-panel header small, .analysis-preview header small, .analysis-snapshots header small { margin-top: 3px; color: var(--quiet); font-size: 12px; }
 .analysis-panel > label, .analysis-pair label { display: flex; margin: 12px 0; gap: 7px; flex-direction: column; }
@@ -521,6 +522,22 @@ button:focus-visible,
 .template-config-table > label > span small { color: var(--quiet); font-size: 12px; font-weight: 400; line-height: 1.45; }
 .template-config-table .template-separator { max-width: 120px; }
 .template-config-table .ant-switch { justify-self: start; }
+.typescript-template-modal .ant-modal-content { border: 1px solid var(--border); background: rgba(15,17,29,.99); box-shadow: var(--shadow); }
+.typescript-template-modal .ant-modal-header { background: transparent; }
+.typescript-intro { margin: 0 0 14px; padding: 11px 13px; border: 1px solid rgba(95,168,255,.18); border-radius: 10px; background: rgba(95,168,255,.06); color: var(--muted); font-size: 13px; line-height: 1.65; }
+.typescript-source { display: flex; flex-direction: column; gap: 7px; }
+.typescript-source > span, .typescript-toolbar label > span { color: var(--muted); font-size: 13px; font-weight: 600; }
+.typescript-toolbar { display: flex; margin-top: 14px; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.typescript-toolbar label { display: flex; flex-direction: column; gap: 7px; }
+.typescript-result { margin-top: 16px; padding: 15px; border: 1px solid var(--border); border-radius: 13px; background: rgba(255,255,255,.025); }
+.typescript-result > header { display: flex; margin-bottom: 12px; align-items: center; justify-content: space-between; gap: 12px; }
+.typescript-result > header > div { display: flex; flex-direction: column; gap: 3px; }
+.typescript-result > header strong { font-size: 15px; }
+.typescript-result > header small { color: var(--quiet); font-size: 12px; }
+.typescript-result > header > span { padding: 5px 9px; border-radius: 999px; background: rgba(94,230,168,.1); color: var(--success); font-size: 12px; font-weight: 700; }
+.typescript-mappings { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); margin: 12px 0; gap: 8px; }
+.typescript-mappings > span { overflow: hidden; padding: 9px; border: 1px solid var(--border); border-radius: 9px; color: var(--text); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.typescript-mappings small { display: block; margin-bottom: 3px; color: var(--quiet); font-size: 11px; }
 .analysis-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .analysis-pair select { height: 44px; padding: 0 12px; color: var(--text); border: 1px solid var(--border-strong); border-radius: 10px; outline: 0; background: #111420; }
 .analysis-pair select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(139,124,255,.15); }
@@ -669,6 +686,8 @@ button:focus-visible,
   .analysis-grid { grid-template-columns: 1fr; }
   .template-config-head { display: none; }
   .template-config-table > label { grid-template-columns: 1fr; gap: 8px; }
+  .typescript-toolbar { align-items: stretch; flex-direction: column; }
+  .typescript-mappings { grid-template-columns: 1fr 1fr; }
   .analysis-main { padding: 14px; }
   .topbar { width: calc(100% - 28px); margin-top: 14px; }
   .brand-button small { display: none; }

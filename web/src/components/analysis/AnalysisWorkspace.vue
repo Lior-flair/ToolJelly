@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { message, Modal } from 'ant-design-vue'
-import { CheckCircleFilled, DatabaseOutlined, PlusOutlined, SaveOutlined, SearchOutlined } from '@ant-design/icons-vue'
+import { CheckCircleFilled, CodeOutlined, DatabaseOutlined, PlusOutlined, SaveOutlined, SearchOutlined } from '@ant-design/icons-vue'
 import { api, messageOf } from '../../api'
+import { inferTemplateFromTypeScript, type TypeScriptSuggestion } from './tsTemplateParser'
 
 type Project = { id: number; name: string; key: string; stack: string }
 type Template = { id: number; projectId?: number; name: string; scene: string; config: string; version: number }
@@ -36,6 +37,11 @@ const payloadText = ref('')
 const preview = ref<Preview>()
 const busy = ref(false)
 const templateMissing = ref(false)
+const typeScriptOpen = ref(false)
+const typeScriptSource = ref('')
+const typeScriptRoot = ref('')
+const typeScriptSuggestion = ref<TypeScriptSuggestion>()
+const typeScriptBusy = ref(false)
 
 const selectedProject = computed(() => projects.value.find(item => item.id === selectedProjectId.value))
 const projectTemplates = computed(() => templates.value.filter(item => !item.projectId || item.projectId === selectedProjectId.value))
@@ -71,6 +77,30 @@ function loadTemplateConfig(configText: string) {
     component: (fields.component || []).join(', '), permissions: (fields.permissions || []).join(', '),
     enabled: (fields.enabled || []).join(', '), redirect: (fields.redirect || []).join(', '), children: (fields.children || []).join(', '),
   })
+}
+
+async function analyzeTypeScript(root = typeScriptRoot.value) {
+  typeScriptBusy.value = true
+  try {
+    typeScriptSuggestion.value = await inferTemplateFromTypeScript(typeScriptSource.value, root)
+    typeScriptRoot.value = typeScriptSuggestion.value.rootType
+  } catch (error) { message.error(messageOf(error)) }
+  finally { typeScriptBusy.value = false }
+}
+
+function applyTypeScriptSuggestion() {
+  const suggestion = typeScriptSuggestion.value
+  if (!suggestion) return
+  const fields = suggestion.fields
+  Object.assign(templateForm, {
+    routeListPath: suggestion.routeListPath,
+    globalPermissionPaths: suggestion.globalPermissionPaths.join(', '), rolePaths: suggestion.rolePaths.join(', '),
+    routeId: fields.routeId.join(', '), name: fields.name.join(', '), path: fields.path.join(', '),
+    component: fields.component.join(', '), permissions: fields.permissions.join(', '), enabled: fields.enabled.join(', '),
+    redirect: fields.redirect.join(', '), children: fields.children.join(', '),
+  })
+  typeScriptOpen.value = false
+  message.success('已将 TypeScript 推断结果填入模板，请使用真实 JSON 预览确认')
 }
 
 async function loadProjects() {
@@ -206,7 +236,7 @@ onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
 
       <div class="analysis-grid">
         <section class="analysis-panel">
-          <header><div><strong>1. 解析模板</strong><small>选择已有模板，或使用通用配置新增</small></div><a-button @click="resetTemplate"><PlusOutlined />新增模板</a-button></header>
+          <header><div><strong>1. 解析模板</strong><small>选择已有模板，或使用通用配置新增</small></div><div class="template-actions"><a-button @click="typeScriptOpen = true"><CodeOutlined />从 TypeScript 生成</a-button><a-button @click="resetTemplate"><PlusOutlined />新增模板</a-button></div></header>
           <div class="template-chips"><button v-for="item in projectTemplates" :key="item.id" :class="{ active: selectedTemplateId === item.id }" @click="chooseTemplate(item)">{{ item.name }}<small>v{{ item.version }}</small></button></div>
           <label><span>模板名称</span><a-input v-model:value="templateName" /></label>
           <div class="analysis-pair"><label><span>响应场景</span><select v-model="scene"><option value="login_response">登录响应</option><option value="route_response">路由响应</option></select></label><label><span>数据范围</span><select v-model="scope"><option value="role_scoped">当前角色可见</option><option value="full">全量配置</option></select></label></div>
@@ -250,5 +280,20 @@ onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
       <section v-if="snapshots.length" class="analysis-snapshots"><header><strong>导入快照</strong><small>失败解析不会覆盖当前生效版本</small></header><div><article v-for="snapshot in snapshots" :key="snapshot.id"><span :class="{ current: snapshot.isCurrent }">{{ snapshot.isCurrent ? '当前' : '历史' }}</span><strong>{{ snapshot.routeCount }} 条路由</strong><small>{{ snapshot.sourceType }} · {{ snapshot.roleLabel || snapshot.scope }} · {{ new Date(snapshot.createdAt).toLocaleString() }}</small></article></div></section>
     </main>
     <main v-else class="analysis-empty"><DatabaseOutlined /><h2>创建分析项目后开始</h2><p>项目与服务器相互独立，无需连接 SSH。</p></main>
+
+    <a-modal v-model:open="typeScriptOpen" title="从 TypeScript 类型生成模板" :width="820" :footer="null" class="typescript-template-modal" destroy-on-close>
+      <p class="typescript-intro">粘贴响应类型和路由实体定义，系统只解析语法树，不会执行代码。生成内容是字段建议，仍需使用真实 JSON 预览确认。</p>
+      <label class="typescript-source"><span>TypeScript 类型定义</span><a-textarea v-model:value="typeScriptSource" :rows="14" class="analysis-code-input" spellcheck="false" placeholder="interface LoginResponse { data: { menus: MenuItem[] } }&#10;interface MenuItem { path: string; children?: MenuItem[] }" /></label>
+      <div class="typescript-toolbar">
+        <label v-if="typeScriptSuggestion"><span>根响应类型</span><a-select v-model:value="typeScriptRoot" :options="typeScriptSuggestion.typeNames.map(name => ({ label: name, value: name }))" style="min-width: 220px" @change="analyzeTypeScript(String($event))" /></label>
+        <a-button type="primary" :loading="typeScriptBusy" @click="analyzeTypeScript()"><SearchOutlined />分析类型</a-button>
+      </div>
+      <section v-if="typeScriptSuggestion" class="typescript-result">
+        <header><div><strong>模板建议</strong><small>根类型 {{ typeScriptSuggestion.rootType }} · 路由数组 {{ typeScriptSuggestion.routeListPath }}</small></div><span>{{ typeScriptSuggestion.confidence }}% 置信度</span></header>
+        <a-alert v-if="typeScriptSuggestion.warnings.length" type="warning" show-icon :message="`${typeScriptSuggestion.warnings.length} 项需要确认`" :description="typeScriptSuggestion.warnings.join('；')" />
+        <div class="typescript-mappings"><span><small>路由地址</small>{{ typeScriptSuggestion.fields.path.join(', ') || '未识别' }}</span><span><small>子路由</small>{{ typeScriptSuggestion.fields.children.join(', ') || '未识别' }}</span><span><small>组件</small>{{ typeScriptSuggestion.fields.component.join(', ') || '未识别' }}</span><span><small>权限</small>{{ typeScriptSuggestion.fields.permissions.join(', ') || '未识别' }}</span></div>
+        <a-button type="primary" size="large" block @click="applyTypeScriptSuggestion">确认并填入模板表格</a-button>
+      </section>
+    </a-modal>
   </section>
 </template>
