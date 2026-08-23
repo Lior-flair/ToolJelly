@@ -65,7 +65,7 @@ chmod +x scripts/build.sh
 ./bin/zero-devops-shell
 ```
 
-On Windows, double-click `bin/zero-devops-shell.exe`; its dedicated application window opens automatically. Windows 10/11 normally includes the required Microsoft Edge WebView2 runtime. On first run, create the local administrator password in the sidebar; no PowerShell environment variable is required. Exported spreadsheets contain an `EncryptedPassword` column so they can be imported back into the same installation without exposing plaintext. Imports also accept a write-only plaintext `Password` fourth column for newly prepared workbooks.
+On Windows, double-click `bin/zero-devops-shell.exe`; its dedicated application window opens automatically. Windows 10/11 normally includes the required Microsoft Edge WebView2 runtime. Application data defaults to the stable user configuration directory `%AppData%/Zero-DevOps-Shell`; set `ZDS_DATA_DIR` only when an explicit location is required. Startup failures are written to `startup.log` in that directory and displayed in a Windows error dialog. On first run, create the local administrator password in the sidebar; no PowerShell environment variable is required. Exported spreadsheets contain an `EncryptedPassword` column so they can be imported back into the same installation without exposing plaintext. Imports also accept a write-only plaintext `Password` fourth column for newly prepared workbooks.
 
 ## Remote host requirements
 

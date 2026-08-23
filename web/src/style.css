@@ -518,7 +518,7 @@ button:focus-visible,
 .template-config-table > label { margin: 0; padding: 11px 12px; border-top: 1px solid var(--border); }
 .template-config-table > label > span { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
 .template-config-table > label > span strong { color: var(--text); font-size: 13px; }
-.template-config-table > label > span strong i { margin-left: 6px; padding: 1px 5px; border-radius: 4px; background: rgba(255,107,107,.12); color: #ff8b8b; font-size: 10px; font-style: normal; font-weight: 600; }
+.template-config-table > label > span strong i { margin-left: 6px; padding: 1px 5px; border-radius: 4px; background: rgba(255,107,107,.12); color: #ff8b8b; font-size: var(--font-xs); font-style: normal; font-weight: 600; }
 .template-config-table > label > span small { color: var(--quiet); font-size: 12px; font-weight: 400; line-height: 1.45; }
 .template-config-table .template-separator { max-width: 120px; }
 .template-config-table .ant-switch { justify-self: start; }
@@ -537,7 +537,7 @@ button:focus-visible,
 .typescript-result > header > span { padding: 5px 9px; border-radius: 999px; background: rgba(94,230,168,.1); color: var(--success); font-size: 12px; font-weight: 700; }
 .typescript-mappings { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); margin: 12px 0; gap: 8px; }
 .typescript-mappings > span { overflow: hidden; padding: 9px; border: 1px solid var(--border); border-radius: 9px; color: var(--text); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
-.typescript-mappings small { display: block; margin-bottom: 3px; color: var(--quiet); font-size: 11px; }
+.typescript-mappings small { display: block; margin-bottom: 3px; color: var(--quiet); font-size: var(--font-xs); }
 .analysis-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .analysis-pair select { height: 44px; padding: 0 12px; color: var(--text); border: 1px solid var(--border-strong); border-radius: 10px; outline: 0; background: #111420; }
 .analysis-pair select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(139,124,255,.15); }
