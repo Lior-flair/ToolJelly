@@ -557,6 +557,12 @@ button:focus-visible,
 .snapshot-diff-grid section strong { margin-bottom: 3px; font-size: 13px; }
 .snapshot-diff-grid section span { color: var(--muted); font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; }
 .snapshot-diff-grid section small { color: var(--quiet); font-size: var(--font-xs); }
+.online-route-form { display: flex; margin: 12px 0; flex-direction: column; gap: 12px; }
+.online-route-form > label { display: flex; flex-direction: column; gap: 7px; }
+.online-route-form > label > span { color: var(--muted); font-size: 13px; font-weight: 600; }
+.online-route-form > label > small { color: var(--quiet); font-size: var(--font-xs); line-height: 1.5; }
+.online-route-form > label > div { display: flex; gap: 8px; }
+.online-url-row { display: grid; grid-template-columns: 100px minmax(0,1fr); gap: 8px; }
 .analysis-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .analysis-pair select { height: 44px; padding: 0 12px; color: var(--text); border: 1px solid var(--border-strong); border-radius: 10px; outline: 0; background: #111420; }
 .analysis-pair select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(139,124,255,.15); }

@@ -5,7 +5,7 @@ import { CheckCircleFilled, CodeOutlined, CopyOutlined, DatabaseOutlined, Delete
 import { api, messageOf } from '../../api'
 import { inferTemplateFromTypeScript, type TypeScriptSuggestion } from './tsTemplateParser'
 
-type Project = { id: number; name: string; key: string; stack: string; defaultTemplateId?: number }
+type Project = { id: number; name: string; key: string; stack: string; defaultTemplateId?: number; allowedHosts?: string }
 type Template = { id: number; projectId?: number; name: string; scene: string; config: string; version: number }
 type ParsedRoute = { externalId: string; parentExternalId: string; name: string; path: string; componentKey: string; permissions: string[]; enabled: boolean }
 type Preview = { routes: ParsedRoute[]; globalPermissions: string[]; roles: string[]; warnings: string[]; matchedTemplateId?: number }
@@ -47,6 +47,12 @@ const templateImportInput = ref<HTMLInputElement>()
 const snapshotDiff = ref<{ addedRoutes: string[]; removedRoutes: string[]; changedRoutes: string[]; addedPermissions: string[]; removedPermissions: string[] }>()
 const snapshotDiffOpen = ref(false)
 const manualTemplateDraft = ref(false)
+const importMode = ref<'json' | 'online'>('json')
+const onlineURL = ref('')
+const onlineMethod = ref<'GET' | 'POST'>('GET')
+const onlineHeaders = ref('{}')
+const onlineBody = ref('')
+const allowedHostsText = ref('')
 
 const selectedProject = computed(() => projects.value.find(item => item.id === selectedProjectId.value))
 const projectTemplates = computed(() => templates.value.filter(item => !item.projectId || item.projectId === selectedProjectId.value))
@@ -113,6 +119,8 @@ function applyTypeScriptSuggestion() {
 async function loadProjects() {
   projects.value = (await api.get('/analysis/projects')).data
   if (!selectedProjectId.value && projects.value[0]) selectedProjectId.value = projects.value[0].id
+  const project = projects.value.find(item => item.id === selectedProjectId.value)
+  try { allowedHostsText.value = JSON.parse(project?.allowedHosts || '[]').join(', ') } catch { allowedHostsText.value = '' }
   await loadProjectData()
 }
 
@@ -130,7 +138,16 @@ async function selectProject(id: number) {
   selectedProjectId.value = id
   selectedTemplateId.value = undefined
   preview.value = undefined
+  const project = projects.value.find(item => item.id === id)
+  try { allowedHostsText.value = JSON.parse(project?.allowedHosts || '[]').join(', ') } catch { allowedHostsText.value = '' }
   await loadProjectData()
+}
+
+async function saveAllowedHosts() {
+  if (!selectedProjectId.value) return
+  const hosts = candidates(allowedHostsText.value)
+  await api.put(`/analysis/projects/${selectedProjectId.value}/allowed-hosts`, { hosts })
+  await loadProjects(); message.success('在线请求主机白名单已保存')
 }
 
 async function createProject() {
@@ -210,7 +227,7 @@ async function importTemplate(event: Event) {
 }
 
 async function previewImport() {
-  if (!selectedProjectId.value || !payloadText.value.trim()) { message.warning('请选择项目并粘贴响应 JSON'); return }
+  if (!selectedProjectId.value || (importMode.value === 'json' && !payloadText.value.trim()) || (importMode.value === 'online' && !onlineURL.value.trim())) { message.warning('请选择项目并填写数据来源'); return }
   busy.value = true
   templateMissing.value = false
   try {
@@ -219,7 +236,15 @@ async function previewImport() {
       config: selectedTemplateId.value || (projectTemplates.value.length && !manualTemplateDraft.value) ? undefined : templateConfig(),
       payload: parseJSON(payloadText.value, '响应内容'), sourceType: scene.value, scope: scope.value, roleLabel: roleLabel.value,
     }
-    preview.value = (await api.post(`/analysis/projects/${selectedProjectId.value}/route-imports/preview`, body)).data
+    if (importMode.value === 'online') {
+      preview.value = (await api.post(`/analysis/projects/${selectedProjectId.value}/route-imports/fetch`, {
+        url: onlineURL.value, method: onlineMethod.value, headers: parseJSON(onlineHeaders.value || '{}', 'Header'),
+        body: onlineMethod.value === 'POST' && onlineBody.value.trim() ? parseJSON(onlineBody.value, '请求 Body') : undefined,
+        templateId: selectedTemplateId.value || 0, sourceType: scene.value, scope: scope.value, roleLabel: roleLabel.value,
+      })).data
+    } else {
+      preview.value = (await api.post(`/analysis/projects/${selectedProjectId.value}/route-imports/preview`, body)).data
+    }
     if (preview.value?.matchedTemplateId && !selectedTemplateId.value) {
       const matched = templates.value.find(item => item.id === preview.value?.matchedTemplateId)
       if (matched) {
@@ -239,9 +264,17 @@ async function commitImport() {
   busy.value = true
   try {
     const templateId = await saveTemplate()
-    await api.post(`/analysis/projects/${selectedProjectId.value}/route-imports/commit`, {
-      templateId, payload: parseJSON(payloadText.value, '响应内容'), sourceType: scene.value, scope: scope.value, roleLabel: roleLabel.value,
-    })
+    if (importMode.value === 'online') {
+      await api.post(`/analysis/projects/${selectedProjectId.value}/route-imports/fetch`, {
+        url: onlineURL.value, method: onlineMethod.value, headers: parseJSON(onlineHeaders.value || '{}', 'Header'),
+        body: onlineMethod.value === 'POST' && onlineBody.value.trim() ? parseJSON(onlineBody.value, '请求 Body') : undefined,
+        templateId, sourceType: scene.value, scope: scope.value, roleLabel: roleLabel.value, commit: true,
+      })
+    } else {
+      await api.post(`/analysis/projects/${selectedProjectId.value}/route-imports/commit`, {
+        templateId, payload: parseJSON(payloadText.value, '响应内容'), sourceType: scene.value, scope: scope.value, roleLabel: roleLabel.value,
+      })
+    }
     payloadText.value = ''
     preview.value = undefined
     await loadProjectData()
@@ -334,9 +367,16 @@ onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
         </section>
 
         <section class="analysis-panel">
-          <header><div><strong>2. 响应 JSON</strong><small>支持登录响应或独立路由/权限响应</small></div></header>
+          <header><div><strong>2. 数据来源</strong><small>粘贴 JSON，或携带临时 Header 在线请求</small></div><a-radio-group v-model:value="importMode" button-style="solid"><a-radio-button value="json">手工 JSON</a-radio-button><a-radio-button value="online">在线请求</a-radio-button></a-radio-group></header>
           <a-alert v-if="templateMissing" type="warning" show-icon message="当前 JSON 没有匹配的模板" description="请点击“新增模板”，调整路由列表路径和字段映射后重新预览。" />
-          <label><span>粘贴响应内容</span><a-textarea v-model:value="payloadText" :rows="20" class="analysis-code-input" placeholder="在此粘贴 JSON；Token 和用户信息不会保存" spellcheck="false" /></label>
+          <template v-if="importMode === 'json'"><label><span>粘贴响应内容</span><a-textarea v-model:value="payloadText" :rows="20" class="analysis-code-input" placeholder="在此粘贴 JSON；Token 和用户信息不会保存" spellcheck="false" /></label></template>
+          <div v-else class="online-route-form">
+            <a-alert type="info" show-icon message="敏感数据仅用于当次请求" description="Header、Cookie、Token、请求 Body 和原始响应不会写入数据库或日志。确认快照时会重新请求一次。" />
+            <label><span>允许访问的主机</span><small>项目级白名单，填写域名或域名:端口，多个用英文逗号分隔。</small><div><a-input v-model:value="allowedHostsText" placeholder="api.example.com, 10.0.0.8:8080" /><a-button @click="saveAllowedHosts">保存白名单</a-button></div></label>
+            <div class="online-url-row"><a-select v-model:value="onlineMethod" :options="[{ value: 'GET' }, { value: 'POST' }]" /><a-input v-model:value="onlineURL" placeholder="https://api.example.com/menu/routes" /></div>
+            <label><span>Header JSON</span><a-textarea v-model:value="onlineHeaders" :rows="6" class="analysis-code-input" placeholder='{"Authorization":"Bearer ..."}' spellcheck="false" /></label>
+            <label v-if="onlineMethod === 'POST'"><span>请求 Body JSON（可选）</span><a-textarea v-model:value="onlineBody" :rows="5" class="analysis-code-input" placeholder='{"tenantId":1001}' spellcheck="false" /></label>
+          </div>
           <a-button type="primary" size="large" block :loading="busy" @click="previewImport"><SearchOutlined />解析并预览</a-button>
         </section>
       </div>

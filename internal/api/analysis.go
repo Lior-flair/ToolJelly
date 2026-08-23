@@ -43,7 +43,7 @@ func (a *API) createAnalysisProject(c *gin.Context) {
 	if input.Stack == "" {
 		input.Stack = "vue"
 	}
-	project := model.AnalysisProject{Name: strings.TrimSpace(input.Name), Key: input.Key, Stack: input.Stack, ScanConfigJSON: "{}"}
+	project := model.AnalysisProject{Name: strings.TrimSpace(input.Name), Key: input.Key, Stack: input.Stack, ScanConfigJSON: "{}", AllowedHostsJSON: "[]"}
 	if err := a.DB.Create(&project).Error; err != nil {
 		fail(c, http.StatusConflict, "project key already exists")
 		return

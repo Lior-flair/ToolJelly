@@ -8,6 +8,7 @@ type AnalysisProject struct {
 	Key               string     `gorm:"not null;uniqueIndex" json:"key"`
 	Stack             string     `gorm:"not null;default:vue" json:"stack"`
 	ScanConfigJSON    string     `gorm:"type:text" json:"scanConfig"`
+	AllowedHostsJSON  string     `gorm:"type:text" json:"allowedHosts"`
 	DefaultTemplateID *uint      `json:"defaultTemplateId"`
 	LastScannedAt     *time.Time `json:"lastScannedAt"`
 	CreatedAt         time.Time  `json:"createdAt"`

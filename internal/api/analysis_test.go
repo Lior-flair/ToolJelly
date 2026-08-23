@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -142,8 +144,41 @@ func TestAnalysisRouteImportFlow(t *testing.T) {
 		t.Fatalf("delete historical snapshot failed: %d %s", deleteResponse.Code, deleteResponse.Body.String())
 	}
 
+	const secretHeader = "Bearer stage-two-secret"
+	remote := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		if request.Header.Get("Authorization") != secretHeader {
+			t.Errorf("authorization header was not forwarded")
+		}
+		response.Header().Set("Content-Type", "application/json")
+		_, _ = response.Write([]byte(`{"data":{"routes":[{"id":"online","name":"在线路由","path":"/online","component":"views/online.vue","permissions":["online:list"]}]}}`))
+	}))
+	defer remote.Close()
+	remoteURL, _ := url.Parse(remote.URL)
+	allowResponse := requestJSON(router, http.MethodPut, fmt.Sprintf("/api/analysis/projects/%d/allowed-hosts", project.ID), token, gin.H{"hosts": []string{remoteURL.Host}})
+	if allowResponse.Code != http.StatusOK {
+		t.Fatalf("update allowed hosts failed: %d %s", allowResponse.Code, allowResponse.Body.String())
+	}
+	fetchResponse := requestJSON(router, http.MethodPost, fmt.Sprintf("/api/analysis/projects/%d/route-imports/fetch", project.ID), token, gin.H{
+		"url": remote.URL, "method": "GET", "headers": gin.H{"Authorization": secretHeader}, "templateId": template.ID,
+	})
+	if fetchResponse.Code != http.StatusOK || !bytes.Contains(fetchResponse.Body.Bytes(), []byte(`"path":"/online"`)) || bytes.Contains(fetchResponse.Body.Bytes(), []byte("stage-two-secret")) {
+		t.Fatalf("online preview failed or leaked a secret: %d %s", fetchResponse.Code, fetchResponse.Body.String())
+	}
+	commitFetchResponse := requestJSON(router, http.MethodPost, fmt.Sprintf("/api/analysis/projects/%d/route-imports/fetch", project.ID), token, gin.H{
+		"url": remote.URL, "method": "GET", "headers": gin.H{"Authorization": secretHeader}, "templateId": template.ID, "commit": true,
+	})
+	if commitFetchResponse.Code != http.StatusCreated || bytes.Contains(commitFetchResponse.Body.Bytes(), []byte("stage-two-secret")) {
+		t.Fatalf("online commit failed or leaked a secret: %d %s", commitFetchResponse.Code, commitFetchResponse.Body.String())
+	}
+	blockedFetch := requestJSON(router, http.MethodPost, fmt.Sprintf("/api/analysis/projects/%d/route-imports/fetch", project.ID), token, gin.H{
+		"url": "https://not-allowed.example/routes", "headers": gin.H{"Authorization": secretHeader}, "templateId": template.ID,
+	})
+	if blockedFetch.Code != http.StatusBadRequest || bytes.Contains(blockedFetch.Body.Bytes(), []byte("stage-two-secret")) {
+		t.Fatalf("allowlist rejection failed or leaked a secret: %d %s", blockedFetch.Code, blockedFetch.Body.String())
+	}
+
 	routesResponse := requestJSON(router, http.MethodGet, fmt.Sprintf("/api/analysis/projects/%d/routes", project.ID), token, nil)
-	if routesResponse.Code != http.StatusOK || !bytes.Contains(routesResponse.Body.Bytes(), []byte(`"path":"/users"`)) {
+	if routesResponse.Code != http.StatusOK || !bytes.Contains(routesResponse.Body.Bytes(), []byte(`"path":"/online"`)) {
 		t.Fatalf("routes query failed: %d %s", routesResponse.Code, routesResponse.Body.String())
 	}
 }
