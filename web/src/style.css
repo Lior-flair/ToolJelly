@@ -507,6 +507,20 @@ button:focus-visible,
 .analysis-panel header small, .analysis-preview header small, .analysis-snapshots header small { margin-top: 3px; color: var(--quiet); font-size: 12px; }
 .analysis-panel > label, .analysis-pair label { display: flex; margin: 12px 0; gap: 7px; flex-direction: column; }
 .analysis-panel label > span { color: var(--muted); font-size: 13px; font-weight: 600; }
+.template-config { margin: 16px 0; }
+.template-config-title { display: flex; margin-bottom: 9px; flex-direction: column; gap: 3px; }
+.template-config-title > strong { color: var(--text); font-size: 14px; }
+.template-config-title > small { color: var(--quiet); font-size: 12px; line-height: 1.6; }
+.template-config-table { overflow: hidden; border: 1px solid var(--border); border-radius: 12px; }
+.template-config-head, .template-config-table > label { display: grid; grid-template-columns: minmax(170px,.9fr) minmax(220px,1.25fr); gap: 14px; align-items: center; }
+.template-config-head { padding: 9px 12px; background: rgba(255,255,255,.045); color: var(--quiet); font-size: 12px; font-weight: 700; }
+.template-config-table > label { margin: 0; padding: 11px 12px; border-top: 1px solid var(--border); }
+.template-config-table > label > span { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.template-config-table > label > span strong { color: var(--text); font-size: 13px; }
+.template-config-table > label > span strong i { margin-left: 6px; padding: 1px 5px; border-radius: 4px; background: rgba(255,107,107,.12); color: #ff8b8b; font-size: 10px; font-style: normal; font-weight: 600; }
+.template-config-table > label > span small { color: var(--quiet); font-size: 12px; font-weight: 400; line-height: 1.45; }
+.template-config-table .template-separator { max-width: 120px; }
+.template-config-table .ant-switch { justify-self: start; }
 .analysis-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .analysis-pair select { height: 44px; padding: 0 12px; color: var(--text); border: 1px solid var(--border-strong); border-radius: 10px; outline: 0; background: #111420; }
 .analysis-pair select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(139,124,255,.15); }
@@ -653,6 +667,8 @@ button:focus-visible,
   .analysis-workspace { grid-template-columns: 1fr; }
   .analysis-projects { border-right: 0; border-bottom: 1px solid var(--border); }
   .analysis-grid { grid-template-columns: 1fr; }
+  .template-config-head { display: none; }
+  .template-config-table > label { grid-template-columns: 1fr; gap: 8px; }
   .analysis-main { padding: 14px; }
   .topbar { width: calc(100% - 28px); margin-top: 14px; }
   .brand-button small { display: none; }

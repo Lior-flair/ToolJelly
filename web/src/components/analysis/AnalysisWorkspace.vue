@@ -9,18 +9,17 @@ type Template = { id: number; projectId?: number; name: string; scene: string; c
 type ParsedRoute = { externalId: string; parentExternalId: string; name: string; path: string; componentKey: string; permissions: string[]; enabled: boolean }
 type Preview = { routes: ParsedRoute[]; globalPermissions: string[]; roles: string[]; warnings: string[] }
 type Snapshot = { id: number; sourceType: string; scope: string; roleLabel: string; routeCount: number; permissionCount: number; isCurrent: boolean; createdAt: string }
+type TemplateForm = {
+  routeListPath: string; globalPermissionPaths: string; rolePaths: string; permissionSeparator: string; defaultEnabled: boolean
+  routeId: string; name: string; path: string; component: string; permissions: string; enabled: string; redirect: string; children: string
+}
 
-const defaultConfig = JSON.stringify({
-  routeListPath: 'data.menus',
-  globalPermissionPaths: ['data.permissions', 'data.user.permissions'],
-  rolePaths: ['data.user.roles', 'data.roles'],
-  fields: {
-    routeId: ['id', 'routeId', 'menuId'], name: ['name', 'title', 'meta.title'], path: ['path', 'url', 'routePath'],
-    component: ['component', 'componentPath', 'view'], permissions: ['permissions', 'permission', 'perms', 'meta.permission'],
-    enabled: ['enabled', 'visible', 'status'], redirect: ['redirect'], children: ['children', 'routes', 'items'],
-  },
-  permissionSeparator: ',', defaults: { enabled: true },
-}, null, 2)
+const createDefaultTemplateForm = (): TemplateForm => ({
+  routeListPath: 'data.menus', globalPermissionPaths: 'data.permissions, data.user.permissions', rolePaths: 'data.user.roles, data.roles',
+  routeId: 'id, routeId, menuId', name: 'name, title, meta.title', path: 'path, url, routePath',
+  component: 'component, componentPath, view', permissions: 'permissions, permission, perms, meta.permission',
+  enabled: 'enabled, visible, status', redirect: 'redirect', children: 'children, routes, items', permissionSeparator: ',', defaultEnabled: true,
+})
 
 const projects = ref<Project[]>([])
 const templates = ref<Template[]>([])
@@ -32,7 +31,7 @@ const templateName = ref('通用后台响应')
 const scene = ref('login_response')
 const scope = ref('role_scoped')
 const roleLabel = ref('')
-const configText = ref(defaultConfig)
+const templateForm = reactive<TemplateForm>(createDefaultTemplateForm())
 const payloadText = ref('')
 const preview = ref<Preview>()
 const busy = ref(false)
@@ -44,6 +43,34 @@ const projectTemplates = computed(() => templates.value.filter(item => !item.pro
 function parseJSON(text: string, label: string) {
   try { return JSON.parse(text) }
   catch { throw new Error(`${label}不是有效 JSON`) }
+}
+
+function candidates(value: string) { return value.split(',').map(item => item.trim()).filter(Boolean) }
+
+function templateConfig() {
+  return {
+    routeListPath: templateForm.routeListPath.trim(),
+    globalPermissionPaths: candidates(templateForm.globalPermissionPaths), rolePaths: candidates(templateForm.rolePaths),
+    fields: {
+      routeId: candidates(templateForm.routeId), name: candidates(templateForm.name), path: candidates(templateForm.path),
+      component: candidates(templateForm.component), permissions: candidates(templateForm.permissions), enabled: candidates(templateForm.enabled),
+      redirect: candidates(templateForm.redirect), children: candidates(templateForm.children),
+    },
+    permissionSeparator: templateForm.permissionSeparator || ',', defaults: { enabled: templateForm.defaultEnabled },
+  }
+}
+
+function loadTemplateConfig(configText: string) {
+  const config = JSON.parse(configText)
+  const fields = config.fields || {}
+  Object.assign(templateForm, {
+    routeListPath: config.routeListPath || '', globalPermissionPaths: (config.globalPermissionPaths || []).join(', '),
+    rolePaths: (config.rolePaths || []).join(', '), permissionSeparator: config.permissionSeparator || ',',
+    defaultEnabled: config.defaults?.enabled !== false,
+    routeId: (fields.routeId || []).join(', '), name: (fields.name || []).join(', '), path: (fields.path || []).join(', '),
+    component: (fields.component || []).join(', '), permissions: (fields.permissions || []).join(', '),
+    enabled: (fields.enabled || []).join(', '), redirect: (fields.redirect || []).join(', '), children: (fields.children || []).join(', '),
+  })
 }
 
 async function loadProjects() {
@@ -87,14 +114,14 @@ function chooseTemplate(template: Template) {
   selectedTemplateId.value = template.id
   templateName.value = template.name
   scene.value = template.scene
-  configText.value = JSON.stringify(JSON.parse(template.config), null, 2)
+  loadTemplateConfig(template.config)
   preview.value = undefined
   templateMissing.value = false
 }
 
 async function saveTemplate() {
   if (!selectedProjectId.value) throw new Error('请先选择项目')
-  const config = parseJSON(configText.value, '模板配置')
+  const config = templateConfig()
   const body = { projectId: selectedProjectId.value, name: templateName.value.trim(), scene: scene.value, config }
   if (!body.name) throw new Error('请输入模板名称')
   if (selectedTemplateId.value) {
@@ -114,7 +141,7 @@ async function previewImport() {
   try {
     const body = {
       templateId: selectedTemplateId.value || 0,
-      config: selectedTemplateId.value ? undefined : parseJSON(configText.value, '模板配置'),
+      config: selectedTemplateId.value ? undefined : templateConfig(),
       payload: parseJSON(payloadText.value, '响应内容'), sourceType: scene.value, scope: scope.value, roleLabel: roleLabel.value,
     }
     preview.value = (await api.post(`/analysis/projects/${selectedProjectId.value}/route-imports/preview`, body)).data
@@ -145,7 +172,7 @@ async function commitImport() {
 function resetTemplate() {
   selectedTemplateId.value = undefined
   templateName.value = '新解析模板'
-  configText.value = defaultConfig
+  Object.assign(templateForm, createDefaultTemplateForm())
   preview.value = undefined
   templateMissing.value = false
 }
@@ -184,7 +211,25 @@ onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
           <label><span>模板名称</span><a-input v-model:value="templateName" /></label>
           <div class="analysis-pair"><label><span>响应场景</span><select v-model="scene"><option value="login_response">登录响应</option><option value="route_response">路由响应</option></select></label><label><span>数据范围</span><select v-model="scope"><option value="role_scoped">当前角色可见</option><option value="full">全量配置</option></select></label></div>
           <label><span>角色说明（可选）</span><a-input v-model:value="roleLabel" placeholder="例如：admin" /></label>
-          <label><span>模板 JSON</span><a-textarea v-model:value="configText" :rows="13" class="analysis-code-input" spellcheck="false" /></label>
+          <div class="template-config">
+            <div class="template-config-title"><strong>字段映射配置</strong><small>多个候选字段请用英文逗号分隔，系统会按从左到右的顺序匹配。</small></div>
+            <div class="template-config-table">
+              <div class="template-config-head"><span>配置项</span><span>字段路径 / 候选字段</span></div>
+              <label><span><strong>路由列表路径<i>必填</i></strong><small>从响应根节点找到路由数组，例如 data.menus；根节点就是数组时留空。</small></span><a-input v-model:value="templateForm.routeListPath" placeholder="data.menus" /></label>
+              <label><span><strong>子路由字段<i>必填</i></strong><small>递归读取子菜单或子路由的字段名称。</small></span><a-input v-model:value="templateForm.children" placeholder="children, routes, items" /></label>
+              <label><span><strong>路由地址<i>必填</i></strong><small>页面访问地址，是判断有效路由的必要字段。</small></span><a-input v-model:value="templateForm.path" placeholder="path, url, routePath" /></label>
+              <label><span><strong>路由 ID</strong><small>路由的稳定唯一标识；没有时自动使用路由地址。</small></span><a-input v-model:value="templateForm.routeId" placeholder="id, routeId, menuId" /></label>
+              <label><span><strong>显示名称</strong><small>菜单或页面名称，可读取嵌套字段，例如 meta.title。</small></span><a-input v-model:value="templateForm.name" placeholder="name, title, meta.title" /></label>
+              <label><span><strong>页面组件</strong><small>用于后续将远程路由关联到源码页面。</small></span><a-input v-model:value="templateForm.component" placeholder="component, componentPath, view" /></label>
+              <label><span><strong>权限字段</strong><small>路由节点上的权限码，支持字符串或数组。</small></span><a-input v-model:value="templateForm.permissions" placeholder="permissions, permission, perms" /></label>
+              <label><span><strong>启用状态</strong><small>用于识别隐藏、停用或没有展示的路由。</small></span><a-input v-model:value="templateForm.enabled" placeholder="enabled, visible, status" /></label>
+              <label><span><strong>跳转地址</strong><small>路由重定向字段，不需要时可以留空。</small></span><a-input v-model:value="templateForm.redirect" placeholder="redirect" /></label>
+              <label><span><strong>全局权限路径</strong><small>响应中独立于路由树的权限集合路径。</small></span><a-input v-model:value="templateForm.globalPermissionPaths" placeholder="data.permissions, data.user.permissions" /></label>
+              <label><span><strong>角色路径</strong><small>当前登录用户或响应中的角色集合路径。</small></span><a-input v-model:value="templateForm.rolePaths" placeholder="data.user.roles, data.roles" /></label>
+              <label><span><strong>权限分隔符</strong><small>权限为字符串时使用的分隔符，默认英文逗号。</small></span><a-input v-model:value="templateForm.permissionSeparator" class="template-separator" placeholder="," /></label>
+              <label><span><strong>默认启用状态</strong><small>响应没有状态字段时，是否默认视为启用。</small></span><a-switch v-model:checked="templateForm.defaultEnabled" checked-children="启用" un-checked-children="禁用" /></label>
+            </div>
+          </div>
           <a-button block @click="saveTemplate().catch(error => message.error(messageOf(error)))"><SaveOutlined />保存模板</a-button>
         </section>
 
