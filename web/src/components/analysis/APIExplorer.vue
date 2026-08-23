@@ -1,0 +1,65 @@
+<script setup lang="ts">
+import { onMounted, ref, watch } from 'vue'
+import { message } from 'ant-design-vue'
+import { ApiOutlined, FileTextOutlined, LinkOutlined, SearchOutlined } from '@ant-design/icons-vue'
+import { api, messageOf } from '../../api'
+
+const props = defineProps<{ projectId: number }>()
+type Mode = 'apis' | 'pages' | 'routes'
+const mode = ref<Mode>('apis')
+const query = ref('')
+const method = ref('')
+const status = ref('')
+const rows = ref<any[]>([])
+const summary = ref<any>()
+const detail = ref<any>()
+const loading = ref(false)
+
+async function load() {
+  loading.value = true; detail.value = undefined
+  try {
+    const params: Record<string, string | number> = { projectId: props.projectId }
+    if (query.value) params[mode.value === 'apis' ? 'path' : 'query'] = query.value
+    if (method.value && mode.value === 'apis') params.method = method.value
+    if (status.value && mode.value === 'apis') params.status = status.value
+    const [list, impact] = await Promise.all([api.get(`/analysis/${mode.value}`, { params }), api.get(`/analysis/projects/${props.projectId}/impact-summary`)])
+    rows.value = list.data; summary.value = impact.data
+  } catch (error) { message.error(messageOf(error)) }
+  finally { loading.value = false }
+}
+
+async function openDetail(row: any) {
+  try {
+    if (mode.value === 'apis') detail.value = (await api.get(`/analysis/apis/${row.id}/usages`, { params: status.value ? { status: status.value } : {} })).data
+    else if (mode.value === 'pages') detail.value = (await api.get(`/analysis/pages/${row.id}/apis`)).data
+    else detail.value = (await api.get(`/analysis/routes/${row.id}/pages`)).data
+  } catch (error) { message.error(messageOf(error)) }
+}
+
+watch(() => props.projectId, load)
+watch(mode, load)
+onMounted(load)
+</script>
+
+<template>
+  <details class="api-explorer" open>
+    <summary><span><ApiOutlined /><span><strong>接口影响查询</strong><small>接口、页面和路由双向查询，展示最短依赖链与源码证据</small></span></span><span v-if="summary?.ready">{{ summary.endpoints }} 接口 · {{ summary.pages }} 页面 · {{ summary.routeLinks }} 路由关联 · {{ new Date(summary.scannedAt).toLocaleString() }}</span></summary>
+    <div class="api-explorer-body">
+      <div class="api-explorer-tabs"><button :class="{ active: mode === 'apis' }" @click="mode = 'apis'"><ApiOutlined />接口</button><button :class="{ active: mode === 'pages' }" @click="mode = 'pages'"><FileTextOutlined />页面</button><button :class="{ active: mode === 'routes' }" @click="mode = 'routes'"><LinkOutlined />路由</button></div>
+      <div class="api-search-row"><a-input v-model:value="query" allow-clear :placeholder="mode === 'apis' ? '输入接口路径，例如 /api/users' : mode === 'pages' ? '输入页面文件路径' : '输入路由、名称或组件'" @press-enter="load"><template #prefix><SearchOutlined /></template></a-input><a-select v-if="mode === 'apis'" v-model:value="method" allow-clear placeholder="方法" :options="['GET','POST','PUT','PATCH','DELETE'].map(value => ({ value }))" /><a-select v-if="mode === 'apis'" v-model:value="status" allow-clear placeholder="状态" :options="[{value:'active',label:'有效'},{value:'conditional',label:'条件调用'},{value:'commented',label:'注释'},{value:'unresolved',label:'动态未解析'}]" /><a-button type="primary" :loading="loading" @click="load">查询</a-button></div>
+      <a-alert v-if="!summary?.ready" type="info" show-icon message="还没有可查询的源码扫描结果" description="请先展开“源码静态扫描”，上传项目 ZIP 或文件夹。" />
+      <div v-else class="api-explorer-layout">
+        <div class="api-result-list">
+          <a-empty v-if="!rows.length" description="没有符合条件的结果" />
+          <button v-for="row in rows" :key="row.id" @click="openDetail(row)"><template v-if="mode === 'apis'"><i :class="`method-${row.method.toLowerCase()}`">{{ row.method }}</i><span><strong>{{ row.path }}</strong><small>{{ row.usageCount }} 处调用 · {{ row.directPageCount }} 个直接页面{{ row.dynamic ? ' · 动态路径' : '' }}</small></span></template><template v-else-if="mode === 'pages'"><FileTextOutlined /><span><strong>{{ row.path.split('/').pop() }}</strong><small>{{ row.path }}</small></span></template><template v-else><LinkOutlined /><span><strong>{{ row.name || row.path }}</strong><small>{{ row.path }} · {{ row.componentKey || '未配置组件' }}</small></span></template></button>
+        </div>
+        <section class="api-impact-detail">
+          <a-empty v-if="!detail" description="选择一项查看调用证据和影响范围" />
+          <template v-else-if="mode === 'apis'"><header><strong>{{ detail.endpoint.method }} {{ detail.endpoint.path }}</strong><small>{{ detail.impacts.length }} 条页面影响证据</small></header><a-empty v-if="!detail.impacts.length" description="当前筛选状态下没有调用证据" /><article v-for="(impact, index) in detail.impacts" :key="index"><div><span :class="`usage-${impact.usage.status}`">{{ impact.usage.status }}</span><strong>{{ impact.page?.path || impact.usage.file }}</strong><small>{{ impact.usage.file }}:{{ impact.usage.line }} · {{ impact.usage.evidence }} · 置信度 {{ Math.round(impact.usage.confidence * 100) }}%</small></div><code>{{ impact.chain.join(' → ') }}</code><p v-if="impact.routes.length">路由：{{ impact.routes.map((route:any) => route.path).join(', ') }}</p><p v-if="impact.conditions.length">条件：{{ impact.conditions.map((item:any) => `${item.kind}:${item.value}`).join(', ') }}</p></article></template>
+          <template v-else-if="mode === 'pages'"><header><strong>{{ detail.page.path }}</strong><small>{{ detail.apis.length }} 个关联接口</small></header><article v-for="(item, index) in detail.apis" :key="index"><div><span :class="`usage-${item.usage.status}`">{{ item.endpoint.method }}</span><strong>{{ item.endpoint.path }}</strong><small>{{ item.usage.file }}:{{ item.usage.line }} · 置信度 {{ Math.round(item.usage.confidence * 100) }}%</small></div><code>{{ item.chain.join(' → ') }}</code></article></template>
+          <template v-else><header><strong>{{ detail.route.path }}</strong><small>{{ detail.pages.length }} 个关联源码页面</small></header><article v-for="(item, index) in detail.pages" :key="index"><div><span>{{ item.source }}</span><strong>{{ item.page.path }}</strong><small>关联置信度 {{ Math.round(item.confidence * 100) }}%</small></div></article></template>
+        </section>
+      </div>
+    </div>
+  </details>
+</template>

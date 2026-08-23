@@ -66,14 +66,16 @@ function statusAt(source, index) {
   if (line.startsWith('//') || line.startsWith('<!--')) return 'commented'
   const blockStart = Math.max(before.lastIndexOf('/*'), before.lastIndexOf('<!--'))
   const blockEnd = Math.max(before.lastIndexOf('*/'), before.lastIndexOf('-->'))
-  return blockStart > blockEnd ? 'commented' : 'active'
+  if (blockStart > blockEnd) return 'commented'
+  return /\bif\s*\(|&&|\?\s*\w/.test(line) ? 'conditional' : 'active'
 }
 function normalizeAPI(value) {
   return value.replace(/\$\{[^}]+\}/g, '{variable}').replace(/:\w+/g, '{variable}').replace(/\/{2,}/g, '/').slice(0, 500)
 }
 function pushUsage(file, source, match, method, rawPath, kind) {
   const dynamic = /\$\{|\+/.test(rawPath)
-  usages.push({ file, line: lineOf(source, match.index), method: method.toUpperCase(), path: normalizeAPI(rawPath), raw: match[0].slice(0, 1000), status: statusAt(source, match.index), evidence: kind, dynamic })
+  const detectedStatus = statusAt(source, match.index)
+  usages.push({ file, line: lineOf(source, match.index), method: method.toUpperCase(), path: normalizeAPI(rawPath), raw: match[0].slice(0, 1000), status: dynamic && detectedStatus === 'active' ? 'unresolved' : detectedStatus, evidence: kind, dynamic })
 }
 
 for (const filePath of files) {

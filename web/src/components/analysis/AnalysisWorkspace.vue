@@ -5,6 +5,7 @@ import { CheckCircleFilled, CodeOutlined, CopyOutlined, DatabaseOutlined, Delete
 import { api, messageOf } from '../../api'
 import { inferTemplateFromTypeScript, type TypeScriptSuggestion } from './tsTemplateParser'
 import SourceScanPanel from './SourceScanPanel.vue'
+import APIExplorer from './APIExplorer.vue'
 
 type Project = { id: number; name: string; key: string; stack: string; defaultTemplateId?: number; allowedHosts?: string }
 type Template = { id: number; projectId?: number; name: string; scene: string; config: string; version: number }
@@ -339,6 +340,7 @@ onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
       <header class="analysis-heading"><div><small>ROUTE & PERMISSION IMPORT</small><h2>{{ selectedProject.name }}</h2><p>粘贴登录响应或路由响应，通过通用模板提取路由和权限；原始响应不会保存。</p></div><span v-if="snapshots[0]"><CheckCircleFilled />当前 {{ snapshots[0].routeCount }} 条路由</span></header>
 
       <SourceScanPanel :project-id="selectedProject.id" />
+      <APIExplorer :project-id="selectedProject.id" />
 
       <div class="analysis-grid">
         <section class="analysis-panel">

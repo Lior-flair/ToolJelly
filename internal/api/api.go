@@ -115,6 +115,13 @@ func (a *API) Router() *gin.Engine {
 	analysis.POST("/projects/:projectId/page-route-mappings", a.createPageRouteMapping)
 	analysis.DELETE("/projects/:projectId/page-route-mappings/:mappingId", a.deletePageRouteMapping)
 	analysis.GET("/projects/:projectId/routes/union", a.listUnionRoutes)
+	analysis.GET("/apis", a.listAnalyzedAPIs)
+	analysis.GET("/apis/:endpointId/usages", a.getAnalyzedAPIUsages)
+	analysis.GET("/pages", a.listAnalyzedPages)
+	analysis.GET("/pages/:unitId/apis", a.getAnalyzedPageAPIs)
+	analysis.GET("/routes", a.listAnalyzedRoutes)
+	analysis.GET("/routes/:routeId/pages", a.getAnalyzedRoutePages)
+	analysis.GET("/projects/:projectId/impact-summary", a.getImpactSummary)
 
 	r.NoRoute(func(c *gin.Context) {
 		if a.Static == nil {
