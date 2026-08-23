@@ -213,6 +213,7 @@ func (a *API) activateRouteSnapshot(c *gin.Context) {
 		fail(c, http.StatusNotFound, "snapshot not found")
 		return
 	}
+	_ = a.relinkLatestProject(projectID)
 	c.JSON(http.StatusOK, gin.H{"activated": true})
 }
 

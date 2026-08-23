@@ -325,6 +325,7 @@ func (a *API) commitRouteImport(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	_ = a.relinkLatestProject(projectID)
 	c.JSON(http.StatusCreated, snapshot)
 }
 

@@ -44,6 +44,7 @@ const units = []
 const usages = []
 const routes = []
 const permissions = []
+const dependencies = []
 const warnings = []
 
 function relative(file) { return path.relative(root, file).split(path.sep).join('/') }
@@ -80,7 +81,11 @@ for (const filePath of files) {
   const source = fs.readFileSync(filePath, 'utf8')
   if (source.length > 5 * 1024 * 1024) { warnings.push(`${file}: skipped because it exceeds 5 MB`); continue }
   const imports = []
-  for (const match of source.matchAll(/(?:(?:import|export)[\s\S]*?from\s*|require\s*\()\s*['"]([^'"]+)['"]/g)) imports.push(resolveImport(match[1], filePath))
+  for (const match of source.matchAll(/(?:(?:import|export)[\s\S]*?from\s*|require\s*\()\s*['"]([^'"]+)['"]/g)) {
+    const target = resolveImport(match[1], filePath)
+    imports.push(target)
+    dependencies.push({ from: file, to: target, status: statusAt(source, match.index), evidence: 'import' })
+  }
   const isPage = path.extname(file) === '.vue' || /(^|\/)views?\//i.test(file) || /(^|\/)pages?\//i.test(file)
   units.push({ path: file, kind: isPage ? 'page' : /(^|\/)stores?\//i.test(file) ? 'store' : /(^|\/)hooks?|composables?\//i.test(file) ? 'hook' : /(^|\/)api|services?\//i.test(file) ? 'service' : 'module', imports: [...new Set(imports)] })
 
@@ -104,8 +109,15 @@ for (const filePath of files) {
   for (const pattern of permissionPatterns) for (const match of source.matchAll(pattern)) {
     permissions.push({ file, line: lineOf(source, match.index), code: match[1].trim().slice(0, 300), status: statusAt(source, match.index) })
   }
+  const conditionPatterns = [
+    ['role', /(?:hasRole|roles?|roleCodes?)\s*(?:\(|:|=)\s*[\["']+([^"'\],\)]+)/gi],
+    ['feature', /(?:featureFlag|features?|isFeatureEnabled)\s*(?:\(|:|=)\s*[\["']+([^"'\],\)]+)/gi],
+  ]
+  for (const [kind, pattern] of conditionPatterns) for (const match of source.matchAll(pattern)) {
+    permissions.push({ file, line: lineOf(source, match.index), code: match[1].trim().slice(0, 300), status: statusAt(source, match.index), kind })
+  }
 }
 
-const result = JSON.stringify({ units, usages, routes, permissions, warnings })
+const result = JSON.stringify({ units, usages, routes, permissions, dependencies, warnings })
 if (process.argv[3]) fs.writeFileSync(path.resolve(process.argv[3]), result)
 else process.stdout.write(result)

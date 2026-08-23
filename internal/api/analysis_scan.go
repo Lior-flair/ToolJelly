@@ -42,10 +42,11 @@ type scannerOutput struct {
 		Line                                int
 	} `json:"routes"`
 	Permissions []struct {
-		File, Code, Status string
-		Line               int
+		File, Code, Status, Kind string
+		Line                     int
 	} `json:"permissions"`
-	Warnings []string `json:"warnings"`
+	Dependencies []struct{ From, To, Status, Evidence string } `json:"dependencies"`
+	Warnings     []string                                      `json:"warnings"`
 }
 
 func randomUploadID() (string, error) {
@@ -338,8 +339,18 @@ func (a *API) persistAnalysisScan(scan *model.AnalysisScan, output scannerOutput
 				return err
 			}
 		}
+		for _, parsed := range output.Dependencies {
+			dependency := model.AnalysisDependency{ScanID: scan.ID, ProjectID: scan.ProjectID, FromUnitID: unitIDs[parsed.From], ToPath: parsed.To, Status: parsed.Status, Evidence: parsed.Evidence}
+			if err := tx.Create(&dependency).Error; err != nil {
+				return err
+			}
+		}
 		for _, parsed := range output.Permissions {
-			condition := model.AnalysisCondition{ScanID: scan.ID, ProjectID: scan.ProjectID, File: parsed.File, Line: parsed.Line, Kind: "permission", Value: parsed.Code, Status: parsed.Status}
+			kind := parsed.Kind
+			if kind == "" {
+				kind = "permission"
+			}
+			condition := model.AnalysisCondition{ScanID: scan.ID, ProjectID: scan.ProjectID, File: parsed.File, Line: parsed.Line, Kind: kind, Value: parsed.Code, Status: parsed.Status}
 			if err := tx.Create(&condition).Error; err != nil {
 				return err
 			}
@@ -358,7 +369,10 @@ func (a *API) persistAnalysisScan(scan *model.AnalysisScan, output scannerOutput
 		scan.UsageCount = len(output.Usages)
 		scan.WarningCount = len(output.Warnings)
 		scan.CompletedAt = &now
-		return tx.Model(scan).Updates(map[string]any{"status": scan.Status, "file_count": scan.FileCount, "page_count": pages, "endpoint_count": scan.EndpointCount, "usage_count": scan.UsageCount, "warning_count": scan.WarningCount, "completed_at": &now}).Error
+		if err := tx.Model(scan).Updates(map[string]any{"status": scan.Status, "file_count": scan.FileCount, "page_count": pages, "endpoint_count": scan.EndpointCount, "usage_count": scan.UsageCount, "warning_count": scan.WarningCount, "completed_at": &now}).Error; err != nil {
+			return err
+		}
+		return relinkProjectRoutes(tx, scan.ProjectID, scan.ID)
 	})
 }
 

@@ -539,6 +539,12 @@ button:focus-visible,
 .scan-history article span, .scan-history article small { color: var(--quiet); font-size: var(--font-xs); }
 .scan-history article span.complete { color: var(--success); }
 .scan-history article strong { font-size: 13px; }
+.manual-route-mapping { padding: 13px; border: 1px solid rgba(139,124,255,.2); border-radius: 11px; background: rgba(139,124,255,.045); }
+.manual-route-mapping header > div { display: flex; flex-direction: column; gap: 3px; }
+.manual-route-mapping header strong { font-size: 13px; }
+.manual-route-mapping header small, .manual-route-mapping p { color: var(--quiet); font-size: var(--font-xs); }
+.manual-route-mapping > div { display: grid; grid-template-columns: 1fr 1fr auto; margin-top: 10px; gap: 8px; }
+.manual-route-mapping p { margin: 8px 0 0; }
 .analysis-panel, .analysis-preview, .analysis-snapshots { padding: 18px; border: 1px solid var(--border); border-radius: 16px; background: rgba(255,255,255,.02); }
 .analysis-panel > header, .analysis-preview > header { display: flex; margin-bottom: 15px; align-items: center; justify-content: space-between; gap: 12px; }
 .template-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
@@ -739,6 +745,7 @@ button:focus-visible,
   .source-scan-picker .ant-btn { grid-column: 1 / -1; }
   .scan-history article { grid-template-columns: 48px 1fr; }
   .scan-history article small { grid-column: 1 / -1; }
+  .manual-route-mapping > div { grid-template-columns: 1fr; }
   .template-config-head { display: none; }
   .template-config-table > label { grid-template-columns: 1fr; gap: 8px; }
   .typescript-toolbar { align-items: stretch; flex-direction: column; }

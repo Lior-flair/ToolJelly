@@ -19,6 +19,7 @@ func Open(path string) (*gorm.DB, error) {
 		&model.ImportedRoute{}, &model.RoutePermission{}, &model.PageRouteMapping{},
 		&model.AnalysisScan{}, &model.AnalysisCodeUnit{}, &model.AnalysisEndpoint{}, &model.AnalysisUsage{},
 		&model.AnalysisLocalRoute{}, &model.AnalysisCondition{},
+		&model.AnalysisDependency{}, &model.AnalysisPageRouteLink{},
 	); err != nil {
 		return nil, err
 	}

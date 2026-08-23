@@ -208,6 +208,7 @@ func (a *API) fetchRouteImport(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "could not save standardized route snapshot")
 		return
 	}
+	_ = a.relinkLatestProject(projectID)
 	c.JSON(http.StatusCreated, snapshot)
 }
 

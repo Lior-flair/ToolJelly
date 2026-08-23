@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -22,8 +23,11 @@ func TestSourceScannerFindsAPIsRoutesPagesAndComments(t *testing.T) {
 	}
 	page := `<script setup lang="ts">
 import { listUsers } from '../api/users'
+// import OldPanel from './OldPanel.vue'
 fetch('/api/profile')
 // axios.delete('/api/users/old')
+hasRole('admin')
+isFeatureEnabled('new-users')
 </script>
 <template><button v-permission="'user:create'">新增</button></template>`
 	if err := os.WriteFile(filepath.Join(source, "src", "views", "Users.vue"), []byte(page), 0600); err != nil {
@@ -41,8 +45,8 @@ fetch('/api/profile')
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Units) != 2 || len(result.Usages) != 2 || len(result.Routes) != 1 || len(result.Permissions) != 1 {
-		t.Fatalf("unexpected scanner result: units=%d usages=%d routes=%d permissions=%d warnings=%v", len(result.Units), len(result.Usages), len(result.Routes), len(result.Permissions), result.Warnings)
+	if len(result.Units) != 2 || len(result.Usages) != 2 || len(result.Routes) != 1 || len(result.Permissions) != 3 || len(result.Dependencies) != 2 {
+		t.Fatalf("unexpected scanner result: units=%d usages=%d routes=%d permissions=%d dependencies=%d warnings=%v", len(result.Units), len(result.Usages), len(result.Routes), len(result.Permissions), len(result.Dependencies), result.Warnings)
 	}
 	var sawActive, sawCommented bool
 	for _, usage := range result.Usages {
@@ -51,5 +55,12 @@ fetch('/api/profile')
 	}
 	if !sawActive || !sawCommented {
 		t.Fatalf("active/commented usage classification failed: %#v", result.Usages)
+	}
+	var commentedDependency bool
+	for _, dependency := range result.Dependencies {
+		commentedDependency = commentedDependency || dependency.Status == "commented" && strings.Contains(dependency.To, "OldPanel")
+	}
+	if !commentedDependency {
+		t.Fatalf("commented component dependency was not retained: %#v", result.Dependencies)
 	}
 }

@@ -70,3 +70,23 @@ type AnalysisCondition struct {
 	Value     string `gorm:"size:300;not null;index" json:"value"`
 	Status    string `gorm:"size:32;not null;index" json:"status"`
 }
+
+type AnalysisDependency struct {
+	ID         uint   `gorm:"primaryKey" json:"id"`
+	ScanID     uint   `gorm:"not null;index" json:"scanId"`
+	ProjectID  uint   `gorm:"not null;index" json:"projectId"`
+	FromUnitID uint   `gorm:"not null;index" json:"fromUnitId"`
+	ToPath     string `gorm:"size:1000;not null;index" json:"toPath"`
+	Status     string `gorm:"size:32;not null;index" json:"status"`
+	Evidence   string `gorm:"size:64;not null" json:"evidence"`
+}
+
+type AnalysisPageRouteLink struct {
+	ID         uint    `gorm:"primaryKey" json:"id"`
+	ProjectID  uint    `gorm:"not null;index" json:"projectId"`
+	ScanID     uint    `gorm:"not null;index" json:"scanId"`
+	RouteID    uint    `gorm:"not null;index" json:"routeId"`
+	UnitID     uint    `gorm:"not null;index" json:"unitId"`
+	Source     string  `gorm:"size:32;not null;index" json:"source"`
+	Confidence float64 `json:"confidence"`
+}
