@@ -21,8 +21,10 @@ import (
 )
 
 const (
-	maxZIPFiles       = 100000
-	maxZIPExtractSize = int64(4 << 30)
+	maxZIPFiles        = 100000
+	maxZIPExtractSize  = int64(4 << 30)
+	maxNPMCacheSize    = int64(2 << 30)
+	targetNPMCacheSize = int64(1536 << 20)
 )
 
 //go:embed runtime/*
@@ -58,7 +60,13 @@ type nodeRuntime struct {
 	portable bool
 }
 
-func prepareLocalArtifacts(ctx context.Context, session *uploadSession, report localBuildReporter) ([]stagedArtifact, error) {
+func prepareLocalArtifacts(ctx context.Context, session *uploadSession, buildMode string, report localBuildReporter) ([]stagedArtifact, error) {
+	if buildMode == "" {
+		buildMode = "auto"
+	}
+	if buildMode != "auto" && buildMode != "source" && buildMode != "prebuilt" {
+		return nil, fmt.Errorf("invalid local build mode %q", buildMode)
+	}
 	var archive stagedArtifact
 	for _, artifact := range session.Files {
 		if strings.EqualFold(filepath.Ext(artifact.RelativePath), ".zip") {
@@ -85,7 +93,13 @@ func prepareLocalArtifacts(ctx context.Context, session *uploadSession, report l
 	}
 	reportStage(report, "prepare", "done", fmt.Sprintf("已识别项目根目录：%s", filepath.Base(projectDir)))
 	outputDir := projectDir
-	if packageJSON != "" {
+	if buildMode == "prebuilt" {
+		outputDir, err = detectPrebuiltOutput(projectDir)
+		if err != nil {
+			return nil, err
+		}
+		reportStage(report, "build", "done", fmt.Sprintf("已跳过依赖安装和构建，直接发布：%s", filepath.Base(outputDir)))
+	} else if packageJSON != "" {
 		reportStage(report, "build", "running", fmt.Sprintf("已发现 package.json，正在检查 Node.js：%s", filepath.Base(projectDir)))
 		node, err := prepareNodeRuntime(session.Directory)
 		if err != nil {
@@ -99,6 +113,9 @@ func prepareLocalArtifacts(ctx context.Context, session *uploadSession, report l
 		reportStage(report, "build", "running", fmt.Sprintf("使用 %s %s", origin, strings.TrimSpace(version)))
 
 		env := isolatedBuildEnvironment(session.Directory, node)
+		if cache, cacheErr := maintainNPMCache(persistentNPMCache(session.Directory)); cacheErr == nil && cache.PrunedBytes > 0 {
+			reportStage(report, "build", "running", fmt.Sprintf("npm 缓存已清理 %.2f MB，当前 %.2f MB", float64(cache.PrunedBytes)/(1024*1024), float64(cache.SizeBytes)/(1024*1024)))
+		}
 		installArgs := []string{"install", "--no-audit", "--no-fund"}
 		useCleanInstall := hasUsableNPMLock(projectDir)
 		if useCleanInstall {
@@ -140,6 +157,16 @@ func prepareLocalArtifacts(ctx context.Context, session *uploadSession, report l
 		reportStage(report, "prepare", "done", fmt.Sprintf("已收集 %d 个发布文件（%.2f MB）", len(artifacts), float64(total)/(1024*1024)))
 	}
 	return artifacts, err
+}
+
+func detectPrebuiltOutput(projectDir string) (string, error) {
+	if output, err := detectBuildOutput(projectDir); err == nil {
+		return output, nil
+	}
+	if info, err := os.Stat(filepath.Join(projectDir, "index.html")); err == nil && !info.IsDir() {
+		return projectDir, nil
+	}
+	return "", errors.New("直接发布模式未找到 dist、build、out、.output/public 或根目录 index.html")
 }
 
 func commandOutputSummary(output string) string {
@@ -272,6 +299,73 @@ func persistentNPMCache(taskDir string) string {
 	return cache
 }
 
+type npmCacheInfo struct {
+	Path        string `json:"path"`
+	SizeBytes   int64  `json:"sizeBytes"`
+	FileCount   int64  `json:"fileCount"`
+	PrunedBytes int64  `json:"prunedBytes,omitempty"`
+}
+
+type cacheFile struct {
+	path     string
+	size     int64
+	modified time.Time
+}
+
+func inspectNPMCache(cachePath string) (npmCacheInfo, []cacheFile, error) {
+	info := npmCacheInfo{Path: cachePath}
+	files := make([]cacheFile, 0)
+	err := filepath.WalkDir(cachePath, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		stat, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		info.SizeBytes += stat.Size()
+		info.FileCount++
+		files = append(files, cacheFile{path: path, size: stat.Size(), modified: stat.ModTime()})
+		return nil
+	})
+	if os.IsNotExist(err) {
+		return info, files, nil
+	}
+	return info, files, err
+}
+
+func maintainNPMCache(cachePath string) (npmCacheInfo, error) {
+	info, files, err := inspectNPMCache(cachePath)
+	if err != nil || info.SizeBytes <= maxNPMCacheSize {
+		return info, err
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].modified.Before(files[j].modified) })
+	for _, file := range files {
+		if info.SizeBytes <= targetNPMCacheSize {
+			break
+		}
+		if os.Remove(file.path) == nil {
+			info.SizeBytes -= file.size
+			info.FileCount--
+			info.PrunedBytes += file.size
+		}
+	}
+	return info, nil
+}
+
+func clearNPMCache(cachePath string) error {
+	if strings.TrimSpace(cachePath) == "" || filepath.Clean(cachePath) == filepath.VolumeName(cachePath)+string(os.PathSeparator) {
+		return errors.New("unsafe npm cache path")
+	}
+	if err := os.RemoveAll(cachePath); err != nil {
+		return err
+	}
+	return os.MkdirAll(cachePath, 0700)
+}
+
 func runNPM(directory string, env []string, node *nodeRuntime, args ...string) (string, error) {
 	if strings.HasSuffix(strings.ToLower(node.npmPath), ".js") {
 		return runCommand(directory, env, node.nodePath, append([]string{node.npmPath}, args...)...)
@@ -299,6 +393,8 @@ type commandLine struct {
 	stream string
 	text   string
 }
+
+var commandHeartbeatInterval = 5 * time.Second
 
 func runCommandStreaming(ctx context.Context, directory string, env []string, report localBuildReporter, display, name string, args ...string) (string, error) {
 	command := exec.CommandContext(ctx, name, args...)
@@ -354,7 +450,7 @@ func runCommandStreaming(ctx context.Context, directory string, env []string, re
 		captured.WriteString(line)
 		captured.WriteByte('\n')
 	}
-	heartbeat := time.NewTicker(5 * time.Second)
+	heartbeat := time.NewTicker(commandHeartbeatInterval)
 	defer heartbeat.Stop()
 	lastOutput := time.Now()
 	var commandErr error
@@ -372,7 +468,7 @@ func runCommandStreaming(ctx context.Context, directory string, env []string, re
 			waitResult = nil
 			commandErr = waitErr
 		case <-heartbeat.C:
-			if time.Since(lastOutput) >= 5*time.Second {
+			if time.Since(lastOutput) >= commandHeartbeatInterval {
 				report(taskEvent{Type: "heartbeat", Stage: "build", Status: "running", Message: "命令仍在运行，等待新的输出", ElapsedSeconds: int64(time.Since(started).Seconds())})
 			}
 		}

@@ -7,6 +7,7 @@ import {
   CloudUploadOutlined,
   CodeOutlined,
   CopyOutlined,
+  DeleteOutlined,
   ExportOutlined,
   FileZipOutlined,
   FolderOpenOutlined,
@@ -14,6 +15,8 @@ import {
   LoadingOutlined,
   SafetyCertificateOutlined,
   SearchOutlined,
+  SettingOutlined,
+  StopOutlined,
 } from '@ant-design/icons-vue'
 import { api, messageOf } from '../api'
 import type { NginxBlock, Server } from '../types'
@@ -77,6 +80,13 @@ const currentCommand = ref('准备部署任务')
 const taskElapsed = ref(0)
 const deploymentError = ref('')
 const openingWebsite = ref(false)
+const buildMode = ref<'auto' | 'source' | 'prebuilt'>('auto')
+const advancedOpen = ref(false)
+const npmCache = ref<{ path: string; sizeBytes: number; fileCount: number }>()
+const cacheBusy = ref(false)
+const deploymentController = ref<AbortController>()
+const currentUploadId = ref('')
+const cancelling = ref(false)
 
 const isCreate = computed(() => props.mode === 'create')
 const selectedService = computed(() => services.value.find(item => serviceKey(item) === selectedKey.value))
@@ -248,7 +258,7 @@ async function prepareSuggestion() {
   }
 }
 
-function uploadStagedFile(serverId: number, uploadId: string, file: File, path: string, onProgress: (loaded: number) => void) {
+function uploadStagedFile(serverId: number, uploadId: string, file: File, path: string, onProgress: (loaded: number) => void, signal: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     const body = new FormData()
     body.append('path', path)
@@ -257,6 +267,8 @@ function uploadStagedFile(serverId: number, uploadId: string, file: File, path: 
     xhr.open('POST', `/api/servers/${serverId}/deploy/uploads/${uploadId}/files`)
     xhr.upload.onprogress = event => onProgress(event.loaded)
     xhr.onerror = () => reject(new Error('本地文件上传失败，请检查连接后重试'))
+    xhr.onabort = () => reject(new DOMException('发布任务已取消', 'AbortError'))
+    signal.addEventListener('abort', () => xhr.abort(), { once: true })
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) resolve()
       else {
@@ -278,6 +290,38 @@ function updateOverall(stage: string, status: StageState, event?: DeployEvent) {
   if (stage === 'remote_upload' && loaded !== undefined && total) within = Math.min(0.95, loaded / total)
   if (stage === 'unzip' && loaded !== undefined && total) within = Math.min(0.95, loaded / total)
   overallPercent.value = Math.min(99, Math.round((index + within) * segment))
+}
+
+async function toggleAdvanced() {
+  advancedOpen.value = !advancedOpen.value
+  if (advancedOpen.value && !npmCache.value) {
+    try { npmCache.value = (await api.get('/system/npm-cache')).data }
+    catch (error) { message.error(messageOf(error)) }
+  }
+}
+
+async function clearBuildCache() {
+  cacheBusy.value = true
+  try {
+    await api.delete('/system/npm-cache')
+    npmCache.value = (await api.get('/system/npm-cache')).data
+    message.success('npm 下载缓存已清理')
+  } catch (error) { message.error(messageOf(error)) }
+  finally { cacheBusy.value = false }
+}
+
+async function cancelDeployment() {
+  if (!busy.value || cancelling.value) return
+  cancelling.value = true
+  deploymentController.value?.abort()
+  const uploadId = currentUploadId.value
+  if (uploadId) {
+    try { await api.delete(`/servers/${props.server.id}/deploy/uploads/${uploadId}`) } catch { /* deploy may already own and clean the session */ }
+  }
+  deploymentError.value = '任务已取消，本地临时目录和构建子进程正在清理'
+  appendTerminal('system', deploymentError.value)
+  busy.value = false
+  cancelling.value = false
 }
 
 function formatDuration(seconds: number) {
@@ -382,6 +426,8 @@ async function deploy() {
   }
 
   busy.value = true
+  const controller = new AbortController()
+  deploymentController.value = controller
   phase.value = 'deploying'
   deploymentError.value = ''
   logs.value = []
@@ -395,15 +441,16 @@ async function deploy() {
   stageStates.value.upload = 'running'
 
   try {
-    const { data } = await api.post(`/servers/${props.server.id}/deploy/uploads`)
+    const { data } = await api.post(`/servers/${props.server.id}/deploy/uploads`, undefined, { signal: controller.signal })
     const uploadId = data.uploadId as string
+    currentUploadId.value = uploadId
     const total = Math.max(1, totalSize.value)
     let completed = 0
     for (const file of files.value) {
       await uploadStagedFile(props.server.id, uploadId, file, artifactPath(file), loaded => {
         uploadPercent.value = Math.round((completed + Math.min(file.size, loaded)) * 100 / total)
         overallPercent.value = Math.round(uploadPercent.value / stageOrder.value.length)
-      })
+      }, controller.signal)
       completed += file.size
     }
     uploadPercent.value = 100
@@ -413,6 +460,7 @@ async function deploy() {
     const body = new FormData()
     body.append('mode', props.mode)
     body.append('uploadId', uploadId)
+    body.append('buildMode', buildMode.value)
     if (isCreate.value && target) {
       body.append('port', String(target.port))
       body.append('root', target.root)
@@ -430,6 +478,7 @@ async function deploy() {
       timeout: 30 * 60_000,
       responseType: 'text',
       transformResponse: [(value) => value],
+      signal: controller.signal,
       onDownloadProgress: progressEvent => {
         const xhr = progressEvent.event?.currentTarget as XMLHttpRequest | undefined
         if (xhr?.responseText) consumeDeployStream(xhr.responseText, stream)
@@ -440,10 +489,13 @@ async function deploy() {
     overallPercent.value = 100
     phase.value = 'success'
   } catch (error) {
+    if (controller.signal.aborted) return
     deploymentError.value = messageOf(error)
     message.error(deploymentError.value)
   } finally {
     busy.value = false
+    deploymentController.value = undefined
+    currentUploadId.value = ''
   }
 }
 
@@ -579,6 +631,14 @@ onMounted(loadServices)
           </a-popover>
         </div>
 
+        <section class="build-options">
+          <button type="button" @click="toggleAdvanced"><span><SettingOutlined /><span><strong>构建高级选项</strong><small>默认自动识别，一般无需修改</small></span></span><i>{{ advancedOpen ? '收起' : '展开' }}</i></button>
+          <div v-if="advancedOpen" class="build-options-body">
+            <label><span><strong>发布方式</strong><small>“直接发布”不会执行 npm，只发布已有构建产物。</small></span><a-radio-group v-model:value="buildMode"><a-radio-button value="auto">自动识别</a-radio-button><a-radio-button value="source">构建源码</a-radio-button><a-radio-button value="prebuilt">直接发布产物</a-radio-button></a-radio-group></label>
+            <label><span><strong>npm 下载缓存</strong><small>{{ npmCache ? `${formatBytes(npmCache.sizeBytes)} · ${npmCache.fileCount} 个文件` : '正在读取缓存状态' }}</small></span><a-button danger :loading="cacheBusy" @click="clearBuildCache"><DeleteOutlined />清理缓存</a-button></label>
+          </div>
+        </section>
+
         <div class="publish-summary">
           <span class="summary-icon"><SafetyCertificateOutlined /></span>
           <div><strong>{{ isCreate ? '将复制模板配置并发布新网站' : '只替换网站文件' }}</strong><small>{{ isCreate ? `模板：${selectedService && serviceName(selectedService)}` : 'Nginx 配置、端口和服务状态均保持不变' }}</small></div>
@@ -597,6 +657,7 @@ onMounted(loadServices)
       <span class="eyebrow">DEPLOYMENT IN PROGRESS</span>
       <h1>{{ isCreate ? '正在创建网站' : '正在更新网站' }}</h1>
       <p>请保持窗口开启，文件将在校验完成后一次性发布。</p>
+      <a-button danger :loading="cancelling" class="cancel-deployment" @click="cancelDeployment"><StopOutlined />取消任务</a-button>
       <div class="progress-number"><strong>{{ overallPercent }}</strong><span>%</span></div>
       <a-progress :percent="overallPercent" :show-info="false" :status="deploymentError ? 'exception' : 'active'" />
       <ol class="stage-list">

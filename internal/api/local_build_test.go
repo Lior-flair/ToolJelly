@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestPrepareLocalArtifactsExtractsPrebuiltZIP(t *testing.T) {
@@ -25,7 +26,7 @@ func TestPrepareLocalArtifactsExtractsPrebuiltZIP(t *testing.T) {
 		RelativePath: "site.zip", LocalPath: archivePath, Size: info.Size(),
 	}}}
 	var events []taskEvent
-	artifacts, err := prepareLocalArtifacts(context.Background(), session, func(event taskEvent) { events = append(events, event) })
+	artifacts, err := prepareLocalArtifacts(context.Background(), session, "auto", func(event taskEvent) { events = append(events, event) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,6 +46,53 @@ func TestPrepareLocalArtifactsExtractsPrebuiltZIP(t *testing.T) {
 	}
 	if !sawProgress {
 		t.Fatalf("expected final unzip progress event, got %#v", events)
+	}
+}
+
+func TestPrepareLocalArtifactsCanPublishPrebuiltOutput(t *testing.T) {
+	task := t.TempDir()
+	archivePath := filepath.Join(task, "site.zip")
+	createTestZIP(t, archivePath, map[string]string{
+		"site/package.json":    `{"scripts":{"build":"must-not-run"}}`,
+		"site/dist/index.html": "<title>Prebuilt</title>",
+	})
+	info, _ := os.Stat(archivePath)
+	session := &uploadSession{Directory: task, Files: []stagedArtifact{{RelativePath: "site.zip", LocalPath: archivePath, Size: info.Size()}}}
+	artifacts, err := prepareLocalArtifacts(context.Background(), session, "prebuilt", func(taskEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifacts) != 1 || artifacts[0].RelativePath != "index.html" {
+		t.Fatalf("unexpected prebuilt artifacts: %#v", artifacts)
+	}
+}
+
+func TestRunCommandStreamingCancellationStopsCommand(t *testing.T) {
+	if os.Getenv("ZDS_CANCEL_HELPER") == "1" {
+		select {}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := runCommandStreaming(ctx, t.TempDir(), append(os.Environ(), "ZDS_CANCEL_HELPER=1"), func(taskEvent) {}, "cancel helper", os.Args[0], "-test.run=TestRunCommandStreamingCancellationStopsCommand")
+	if err == nil {
+		t.Fatal("expected cancelled command to fail")
+	}
+}
+
+func TestClearNPMCacheRecreatesEmptyDirectory(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "npm-cache")
+	if err := os.MkdirAll(filepath.Join(cache, "content"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cache, "content", "item"), []byte("cached"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := clearNPMCache(cache); err != nil {
+		t.Fatal(err)
+	}
+	info, files, err := inspectNPMCache(cache)
+	if err != nil || info.SizeBytes != 0 || len(files) != 0 {
+		t.Fatalf("cache was not cleared: info=%+v files=%d err=%v", info, len(files), err)
 	}
 }
 
@@ -84,12 +132,72 @@ func TestRunCommandStreamingReportsOutput(t *testing.T) {
 	}
 }
 
+func TestRunCommandStreamingReportsHeartbeatAndFailure(t *testing.T) {
+	if os.Getenv("ZDS_SLOW_FAILURE_HELPER") == "1" {
+		time.Sleep(120 * time.Millisecond)
+		os.Exit(23)
+	}
+	previous := commandHeartbeatInterval
+	commandHeartbeatInterval = 20 * time.Millisecond
+	defer func() { commandHeartbeatInterval = previous }()
+	var events []taskEvent
+	_, err := runCommandStreaming(context.Background(), t.TempDir(), append(os.Environ(), "ZDS_SLOW_FAILURE_HELPER=1"), func(event taskEvent) {
+		events = append(events, event)
+	}, "slow failing helper", os.Args[0], "-test.run=TestRunCommandStreamingReportsHeartbeatAndFailure")
+	if err == nil {
+		t.Fatal("expected helper failure")
+	}
+	var heartbeat, failedExit bool
+	for _, event := range events {
+		heartbeat = heartbeat || event.Type == "heartbeat"
+		failedExit = failedExit || event.Type == "command_exit" && event.ExitCode != nil && *event.ExitCode != 0
+	}
+	if !heartbeat || !failedExit {
+		t.Fatalf("expected heartbeat and failed exit events: %#v", events)
+	}
+}
+
 func TestExtractZIPRejectsTraversal(t *testing.T) {
 	task := t.TempDir()
 	archivePath := filepath.Join(task, "unsafe.zip")
 	createTestZIP(t, archivePath, map[string]string{"../outside.txt": "unsafe"})
 	if err := extractZIPSecurely(archivePath, filepath.Join(task, "output")); err == nil {
 		t.Fatal("expected traversal ZIP to be rejected")
+	}
+}
+
+func TestExtractZIPReportsLargeFileBytes(t *testing.T) {
+	task := t.TempDir()
+	archivePath := filepath.Join(task, "large.zip")
+	content := strings.Repeat("large-artifact-block", 512*1024)
+	createTestZIP(t, archivePath, map[string]string{"dist/large.js": content})
+	var loaded, total int64
+	if err := extractZIPSecurelyWithProgress(archivePath, filepath.Join(task, "output"), func(_, _ int64, currentBytes, totalBytes int64, _ string) {
+		loaded, total = currentBytes, totalBytes
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if loaded != int64(len(content)) || total != int64(len(content)) {
+		t.Fatalf("large ZIP byte progress mismatch: %d/%d", loaded, total)
+	}
+}
+
+func TestExtractZIPHandlesManySmallFiles(t *testing.T) {
+	task := t.TempDir()
+	archivePath := filepath.Join(task, "many.zip")
+	files := make(map[string]string, 2500)
+	for index := 0; index < 2500; index++ {
+		files[fmt.Sprintf("dist/chunks/%04d.js", index)] = "x"
+	}
+	createTestZIP(t, archivePath, files)
+	var current, total int64
+	if err := extractZIPSecurelyWithProgress(archivePath, filepath.Join(task, "output"), func(done, count, _, _ int64, _ string) {
+		current, total = done, count
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if current != 2500 || total != 2500 {
+		t.Fatalf("small-file ZIP progress mismatch: %d/%d", current, total)
 	}
 }
 

@@ -160,6 +160,7 @@ func (a *API) deploy(c *gin.Context) {
 	}
 	port, _ := strconv.Atoi(c.PostForm("port"))
 	root, mode := c.PostForm("root"), c.DefaultPostForm("mode", "create")
+	buildMode := c.DefaultPostForm("buildMode", "auto")
 	var template *nginx.ServerBlock
 	var configCandidates []string
 	if (mode != "create" && mode != "replace") || (mode == "create" && (port < 1 || port > 65535 || !safeRoot(root))) {
@@ -269,7 +270,7 @@ func (a *API) deploy(c *gin.Context) {
 
 	if staged != nil {
 		emit("prepare", "running", fmt.Sprintf("Staged upload session contains %d source files", len(staged.Files)))
-		artifacts, buildErr := prepareLocalArtifacts(c.Request.Context(), staged, emitEvent)
+		artifacts, buildErr := prepareLocalArtifacts(c.Request.Context(), staged, buildMode, emitEvent)
 		if buildErr != nil {
 			failStream("build", buildErr)
 			return

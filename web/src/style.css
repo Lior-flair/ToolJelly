@@ -357,6 +357,18 @@ button:focus-visible,
 .wizard-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 22px; padding-top: 20px; border-top: 1px solid var(--border); }
 .wizard-actions > span { overflow: hidden; color: var(--quiet); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 .setup-card { display: grid; gap: 26px; }
+.build-options { overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: rgba(255,255,255,.02); }
+.build-options > button { display: flex; width: 100%; padding: 13px 15px; align-items: center; justify-content: space-between; border: 0; color: var(--text); background: transparent; cursor: pointer; }
+.build-options > button > span { display: flex; align-items: center; gap: 11px; }
+.build-options > button > span > .anticon { color: var(--accent-2); font-size: 18px; }
+.build-options > button > span > span { display: flex; text-align: left; flex-direction: column; gap: 2px; }
+.build-options > button strong { font-size: 14px; }
+.build-options > button small, .build-options > button i { color: var(--quiet); font-size: var(--font-xs); font-style: normal; }
+.build-options-body { display: grid; padding: 4px 15px 15px; gap: 10px; }
+.build-options-body > label { display: flex; padding-top: 11px; align-items: center; justify-content: space-between; gap: 14px; border-top: 1px solid var(--border); }
+.build-options-body > label > span { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.build-options-body > label strong { font-size: 13px; }
+.build-options-body > label small { color: var(--quiet); font-size: var(--font-xs); line-height: 1.5; }
 .name-section label, .field-label { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 9px; }
 .name-section label span, .field-label span { color: #e7e7ee; font-size: 13px; font-weight: 620; }
 .name-section label small, .field-label small { color: var(--quiet); font-size: 12px; font-weight: 400; }
@@ -418,6 +430,7 @@ button:focus-visible,
 .log-collapse { margin-top: 18px; }
 .log-collapse pre { max-height: 180px; overflow: auto; color: #858a9b; font: 12px/1.7 ui-monospace, monospace; white-space: pre-wrap; }
 .task-terminal { margin-top: 22px; overflow: hidden; text-align: left; border: 1px solid rgba(255,255,255,.13); border-radius: 16px; background: #05070d; box-shadow: inset 0 1px 0 rgba(255,255,255,.025), 0 18px 45px rgba(0,0,0,.2); }
+.cancel-deployment { margin-top: 8px; }
 .task-terminal > header { display: flex; min-height: 58px; padding: 10px 12px 10px 16px; align-items: center; justify-content: space-between; gap: 14px; border-bottom: 1px solid rgba(255,255,255,.08); background: linear-gradient(180deg, rgba(255,255,255,.045), rgba(255,255,255,.015)); }
 .task-terminal > header > div { display: flex; min-width: 0; align-items: center; gap: 12px; }
 .task-terminal > header span { display: flex; min-width: 0; flex-direction: column; }
@@ -706,6 +719,7 @@ button:focus-visible,
   .folder-row { align-items: flex-start; }
   .publish-summary { grid-template-columns: auto 1fr; }
   .publish-summary .ant-btn { grid-column: 1 / -1; width: 100%; }
+  .build-options-body > label { align-items: stretch; flex-direction: column; }
   .progress-card, .success-card { margin-top: 12px; }
   .website-access { grid-template-columns: 42px minmax(0, 1fr) auto; }
   .website-open-button { grid-column: 1 / -1; width: 100%; }

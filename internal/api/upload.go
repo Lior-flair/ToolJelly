@@ -110,6 +110,28 @@ func (a *API) uploadFile(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"path": relative, "size": written})
 }
 
+func (a *API) cancelUpload(c *gin.Context) {
+	serverID, ok := idParam(c)
+	if !ok {
+		return
+	}
+	uploadID := c.Param("uploadId")
+	a.uploadMu.Lock()
+	session := a.uploads[uploadID]
+	if session != nil && session.ServerID == serverID {
+		delete(a.uploads, uploadID)
+	} else {
+		session = nil
+	}
+	a.uploadMu.Unlock()
+	if session == nil {
+		fail(c, http.StatusNotFound, "upload session not found")
+		return
+	}
+	cleanupUploadDirectory(session.Directory)
+	c.JSON(http.StatusOK, gin.H{"cancelled": true})
+}
+
 func (a *API) takeUpload(serverID uint, uploadID string) (*uploadSession, error) {
 	a.uploadMu.Lock()
 	defer a.uploadMu.Unlock()
