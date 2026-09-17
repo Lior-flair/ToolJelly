@@ -108,9 +108,10 @@ function remove(server: Server) {
   >
     <div class="drawer-intro">
       <SafetyCertificateOutlined />
-      <p><strong>凭据仅保存在本机</strong><span>密码使用 AES-256-GCM 加密，不会在界面中再次显示。</span></p>
+      <p><strong>凭据仅保存在本机</strong><span>密码会加密保存，不会在界面中再次显示。</span></p>
     </div>
 
+    <p class="connection-guide">已有连接直接点“连接”。第一次使用请填写地址、账号和密码；不清楚时可向服务器管理员索取。</p>
     <div v-if="servers.length" class="saved-servers">
       <div class="section-heading"><span>已保存的服务器</span><a-button type="link" @click="showAdd = !showAdd"><PlusOutlined />添加</a-button></div>
       <article v-for="server in servers" :key="server.id" class="server-item" :class="{ connected: connectedId === server.id }">
@@ -127,17 +128,19 @@ function remove(server: Server) {
 
     <a-form v-if="showAdd || !servers.length" layout="vertical" class="server-form" @submit.prevent="createServer">
       <div class="section-heading"><span>{{ servers.length ? '添加另一台服务器' : '添加第一台服务器' }}</span></div>
-      <a-form-item label="备注名称（可选）"><a-input v-model:value="form.name" placeholder="例如：公司生产服务器" /></a-form-item>
+
       <a-form-item label="服务器地址" :validate-status="form.ip && !validAddress ? 'error' : ''" :help="form.ip && !validAddress ? '请输入有效的 IP、域名或 http(s) 链接' : ''" extra="支持 192.168.1.10、server.example.com 或 https://server.example.com">
         <a-input v-model:value="form.ip" inputmode="url" autocapitalize="none" :spellcheck="false" placeholder="IP、域名或链接" />
       </a-form-item>
-      <div class="form-pair">
-        <a-form-item label="登录账号"><a-input v-model:value="form.username" autocomplete="username" /></a-form-item>
-        <a-form-item label="SSH 端口"><a-input-number v-model:value="form.port" :min="1" :max="65535" /></a-form-item>
-      </div>
+      <a-form-item label="登录账号" extra="使用管理员提供的账号"><a-input v-model:value="form.username" autocomplete="username" /></a-form-item>
       <a-form-item label="登录密码" extra="保存后将加密，界面不会回显">
         <a-input-password v-model:value="form.password" autocomplete="current-password" placeholder="输入服务器密码" />
       </a-form-item>
+      <details class="connection-options">
+        <summary>其他选项（通常不用修改）</summary>
+        <a-form-item label="连接端口" extra="默认 22；只有管理员提供了其他端口时才需要修改。"><a-input-number v-model:value="form.port" :min="1" :max="65535" /></a-form-item>
+        <a-form-item label="备注名称（可选）"><a-input v-model:value="form.name" placeholder="例如：公司网站服务器" /></a-form-item>
+      </details>
       <a-button type="primary" html-type="submit" block size="large" :disabled="!canSave" :loading="saving">保存并连接</a-button>
     </a-form>
   </a-drawer>

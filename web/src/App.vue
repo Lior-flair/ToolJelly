@@ -4,6 +4,7 @@ import { theme as antTheme, message } from 'ant-design-vue'
 import {
   CloudServerOutlined,
   CodeOutlined,
+  AudioOutlined,
   PlusOutlined,
   RocketOutlined,
   SafetyCertificateOutlined,
@@ -122,7 +123,7 @@ function openDeveloperConsole() {
 }
 
 function goHome() {
-  if (mediaOpen.value) return
+  mediaOpen.value = false
   if (developerConsoleOpen.value) {
     message.info('请使用开发者页面内的“返回首页”，以检查未保存修改')
     return
@@ -153,13 +154,13 @@ onMounted(() => {
       <header class="topbar glass-panel">
         <button class="brand-button" aria-label="返回首页" @click="goHome">
           <span class="brand-mark"><RocketOutlined /></span>
-          <span><strong>Zero DevOps</strong><small>网站发布助手</small></span>
+          <span><strong>Zero DevOps</strong><small>简单好用的工作工具箱</small></span>
         </button>
-        <div class="server-control">
+        <div v-if="!mediaOpen" class="server-control">
           <span class="connection-dot" :class="{ online: selectedServer }" aria-hidden="true"></span>
-          <div><small>{{ selectedServer ? '当前服务器' : '开始前需要连接' }}</small><strong>{{ serverLabel }}</strong></div>
+          <div><small>{{ selectedServer ? '网站发布服务器' : '网站发布设置' }}</small><strong>{{ serverLabel }}</strong></div>
           <a-button type="text" :loading="loadingServers" @click="openServerManager">
-            <CloudServerOutlined />{{ selectedServer ? '切换' : '连接' }}
+            <CloudServerOutlined />{{ selectedServer ? '切换' : '管理服务器' }}
           </a-button>
         </div>
       </header>
@@ -185,47 +186,36 @@ onMounted(() => {
 
         <section v-else class="home-view" aria-labelledby="home-title">
           <div class="hero-copy">
-            <span class="eyebrow"><SafetyCertificateOutlined /> 安全发布 · 自动配置</span>
-            <h1 id="home-title">今天想做什么？</h1>
-            <p>不用填写端口或服务器目录。选择一个网站，剩下的交给系统。</p>
+            <span class="eyebrow"><SafetyCertificateOutlined /> 简单操作 · 安心使用</span>
+            <h1 id="home-title">今天想完成什么？</h1>
+            <p>按用途找到工具，跟着页面提示完成。不懂技术也能轻松上手。</p>
           </div>
-
-          <div class="action-grid">
-            <button class="action-card update-card" @click="mediaOpen = true">
-              <span class="action-icon"><CodeOutlined /></span>
-              <span class="action-copy">
-                <small>MEDIA TO TEXT</small>
-                <strong>音视频转文字</strong>
-                <span>上传音频或视频，提取讲话内容并导出文字</span>
-              </span>
-              <span class="action-arrow" aria-hidden="true">→</span>
-            </button>
-            <button class="action-card create-card" @click="start('create')">
-              <span class="action-icon"><PlusOutlined /></span>
-              <span class="action-copy">
-                <small>CREATE A WEBSITE</small>
-                <strong>新建网站</strong>
-                <span>参考现有网站，自动生成安全配置</span>
-              </span>
-              <span class="action-arrow" aria-hidden="true">→</span>
-            </button>
-
-            <button class="action-card update-card" @click="start('replace')">
-              <span class="action-icon"><SyncOutlined /></span>
-              <span class="action-copy">
-                <small>UPDATE A WEBSITE</small>
-                <strong>更新网站</strong>
-                <span>只替换构建产物，不修改运行配置</span>
-              </span>
-              <span class="action-arrow" aria-hidden="true">→</span>
-            </button>
-          </div>
-
-          <div class="promise-row" aria-label="发布保障">
-            <span><i>01</i> 自动寻找可用端口</span>
-            <span><i>02</i> 自动避免目录重名</span>
-            <span><i>03</i> 发布前完整校验</span>
-          </div>
+          <section class="home-category" aria-labelledby="file-tools-title">
+            <div class="category-heading"><div><h2 id="file-tools-title">音视频与文字</h2><p>处理录音、视频，整理可以直接使用的文字。</p></div><span class="category-note">在本机使用</span></div>
+            <div class="action-grid file-tools-grid">
+              <button class="action-card update-card" @click="mediaOpen = true">
+                <span class="action-icon"><AudioOutlined /></span>
+                <span class="action-copy"><small>录音 / 视频 → 文字</small><strong>音视频转文字</strong><span>选择文件，边识别边看文字，完成后复制或下载。</span></span>
+                <span class="action-arrow" aria-hidden="true">→</span>
+              </button>
+            </div>
+          </section>
+          <section class="home-category" aria-labelledby="website-tools-title">
+            <div class="category-heading"><div><h2 id="website-tools-title">网站发布</h2><p>把准备好的网站文件发布到服务器，或更新已有网站。</p></div><span class="category-note">需要网站服务器</span></div>
+            <div class="action-grid">
+              <button class="action-card create-card" @click="start('create')">
+                <span class="action-icon"><PlusOutlined /></span>
+                <span class="action-copy"><small>第一次发布</small><strong>新建网站</strong><span>选择一个参考网站，再上传文件。配置由系统完成。</span></span>
+                <span class="action-arrow" aria-hidden="true">→</span>
+              </button>
+              <button class="action-card update-card" @click="start('replace')">
+                <span class="action-icon"><SyncOutlined /></span>
+                <span class="action-copy"><small>已有网站换内容</small><strong>更新网站</strong><span>选择要更新的网站，上传新的文件即可。</span></span>
+                <span class="action-arrow" aria-hidden="true">→</span>
+              </button>
+            </div>
+          </section>
+          <p class="home-guidance">不知道从哪开始？点击你想完成的事情，页面会一步步带你操作。</p>
         </section>
       </main>
 

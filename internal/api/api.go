@@ -31,6 +31,8 @@ type API struct {
 	adminMu          sync.Mutex
 	sessions         map[string]time.Time
 	transcriptionMu  sync.Mutex
+	mediaTaskMu      sync.Mutex
+	mediaTaskCancels map[uint]func()
 }
 
 type nginxCheck struct {
@@ -61,6 +63,9 @@ func (a *API) Router() *gin.Engine {
 	api.POST("/system/open-url", a.openExternalURL)
 	api.GET("/media/status", a.mediaStatus)
 	api.POST("/media/transcribe", a.transcribeMedia)
+	api.GET("/media/tasks", a.listMediaTasks)
+	api.GET("/media/tasks/:taskId", a.getMediaTask)
+	api.POST("/media/tasks/:taskId/cancel", a.cancelMediaTask)
 	api.GET("/servers", a.listServers)
 	api.GET("/servers/export", a.exportServers)
 	api.POST("/servers", a.createServer)

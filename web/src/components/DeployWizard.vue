@@ -515,16 +515,16 @@ onMounted(loadServices)
 
     <template v-if="phase === 'form'">
       <header class="wizard-header">
-        <span class="eyebrow">{{ isCreate ? 'CREATE A WEBSITE' : 'UPDATE A WEBSITE' }}</span>
+        <span class="eyebrow">{{ isCreate ? '网站发布 · 新建' : '网站发布 · 更新' }}</span>
         <h1 id="wizard-title">{{ isCreate ? '新建网站' : '更新网站' }}</h1>
         <p>{{ step === 0
-          ? (isCreate ? '先选择一个配置相似的网站，系统会以它为模板。' : '选择需要替换构建产物的网站。')
-          : (isCreate ? '给网站起个英文名，再选择项目文件。' : '选择新的构建产物，原网站配置不会改变。')
+          ? (isCreate ? '先选择一个参考网站，系统会自动参照它的设置。' : '选择要更新的网站，然后上传新的文件。')
+          : (isCreate ? '给网站起个英文名，再选择要发布的文件。' : '选择新的网页文件，系统会保留原网站的设置。')
         }}</p>
       </header>
 
       <a-steps :current="step" size="small" class="flow-steps" :items="[
-        { title: isCreate ? '选择模板' : '选择网站' },
+        { title: isCreate ? '选择参考网站' : '选择网站' },
         { title: '选择文件' },
         { title: '自动发布' },
       ]" />
@@ -538,7 +538,7 @@ onMounted(loadServices)
         </label>
 
         <a-skeleton v-if="servicesLoading" active :paragraph="{ rows: 4 }" />
-        <a-empty v-else-if="!filteredServices.length" description="没有找到可用网站。请确认服务器已有带 root 配置的 Nginx 网站。" />
+        <a-empty v-else-if="!filteredServices.length" description="没有找到可发布的网站。请让服务器管理员检查网站设置，或选择其他服务器。" />
         <div v-else class="site-list" role="radiogroup" :aria-label="isCreate ? '选择模板网站' : '选择要更新的网站'">
           <button
             v-for="service in filteredServices"
@@ -552,9 +552,9 @@ onMounted(loadServices)
             <span class="site-symbol"><GlobalOutlined /></span>
             <span class="site-copy">
               <strong>{{ serviceName(service) }}</strong>
-              <span class="site-port">端口 {{ service.listenPort }}</span>
+              <span class="site-port">{{ isCreate ? '以这个网站的设置为参考' : '更新这个网站的内容' }}</span>
             </span>
-            <span v-if="service.hasProxy" class="site-tag">含接口转发</span>
+            <span v-if="service.hasProxy" class="site-tag">包含网站接口</span>
             <CheckCircleFilled class="site-check" />
             <span class="site-path" :title="service.rootPath"><FolderOpenOutlined /><span>{{ service.rootPath }}</span></span>
           </button>
@@ -568,7 +568,7 @@ onMounted(loadServices)
 
       <div v-else class="wizard-card glass-panel setup-card">
         <div v-if="isCreate" class="name-section">
-          <label for="site-name"><span>网站英文名称</span><small>将用于生成服务器目录</small></label>
+          <label for="site-name"><span>网站英文名称</span><small>只用英文字母、数字和短横线，例如 my-site</small></label>
           <a-input
             id="site-name"
             v-model:value="siteName"
@@ -685,7 +685,7 @@ onMounted(loadServices)
       <span class="success-orbit"><CheckCircleFilled /></span>
       <span class="eyebrow">DEPLOYMENT COMPLETE</span>
       <h1 id="success-title">{{ isCreate ? '网站创建成功' : '网站更新成功' }}</h1>
-      <p>{{ isCreate ? '新网站配置已通过检查并生效。' : '新的构建产物已发布，网站配置保持不变。' }}</p>
+      <p>{{ isCreate ? '新网站配置已通过检查并生效。' : '新文件已发布，网站设置保持不变。' }}</p>
       <dl class="success-details">
         <div><dt>服务器</dt><dd>{{ server.name || server.ip }}</dd></div>
         <div><dt>网站</dt><dd>{{ isCreate ? siteName : (selectedService && serviceName(selectedService)) }}</dd></div>

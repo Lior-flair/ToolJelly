@@ -47,7 +47,12 @@ func (a *API) transcribeMedia(c *gin.Context) {
 		fail(c, http.StatusConflict, "已有音视频正在转写，请稍后重试")
 		return
 	}
-	defer a.transcriptionMu.Unlock()
+	background := false
+	defer func() {
+		if !background {
+			a.transcriptionMu.Unlock()
+		}
+	}()
 	whisper, missing := mediaDependencies()
 	if len(missing) != 0 {
 		fail(c, http.StatusServiceUnavailable, "请先安装 "+strings.Join(missing, "、")+"，加入 PATH 后重启应用")
@@ -102,16 +107,26 @@ func (a *API) transcribeMedia(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "无法创建转写工作目录")
 		return
 	}
-	defer os.RemoveAll(directory)
+	defer func() {
+		if !background {
+			_ = os.RemoveAll(directory)
+		}
+	}()
 	// Never use a client-supplied path or filename as a command argument.
 	input := filepath.Join(directory, "media"+ext)
 	if err := c.SaveUploadedFile(header, input); err != nil {
 		fail(c, http.StatusInternalServerError, "无法保存音视频文件")
 		return
 	}
+	if c.Query("async") == "true" {
+		if a.startMediaTask(c, whisper, directory, input, header.Filename, header.Size, language, model) {
+			background = true
+		}
+		return
+	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Hour)
 	defer cancel()
-	args := []string{input, "--model", model, "--task", "transcribe", "--output_dir", directory, "--output_format", "txt", "--fp16", "False", "--verbose", "False", "--device", "cpu"}
+	args := []string{input, "--model", model, "--task", "transcribe", "--output_dir", directory, "--output_format", "txt", "--fp16", "False", "--verbose", "False", "--device", "cpu", "--threads", "4"}
 	if language != "auto" {
 		args = append(args, "--language", language)
 	}

@@ -1,145 +1,310 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
+import { AudioOutlined, CloudUploadOutlined, FileTextOutlined, CheckCircleFilled, ArrowLeftOutlined } from '@ant-design/icons-vue'
 import { api, messageOf } from '../api'
 
+type Task = { id: number; filename: string; size: number; language: string; model: string; status: string; progress: number; duration: number; recognizedSeconds: number; text: string; error: string; createdAt: string; updatedAt?: string }
 defineEmits<{ back: [] }>()
 const file = ref<File>()
+const fileInput = ref<HTMLInputElement>()
 const language = ref('auto')
 const model = ref('base')
-const text = ref('')
-const resultName = ref('')
-const busy = ref(false)
 const checking = ref(false)
 const ready = ref(false)
 const missing = ref<string[]>([])
 const error = ref('')
-const progress = ref(0)
-let controller: AbortController | undefined
+const uploading = ref(false)
+const pendingTask = ref<Task>()
+const tasks = ref<Task[]>([])
+const selectedId = ref<number>()
+const detail = ref<Task>()
+const editableText = ref('')
+const displayText = ref('')
+const resultPanel = ref<HTMLElement>()
+const liveText = ref<HTMLElement>()
+const loadingRecord = ref(false)
+const cancelling = ref(false)
+const dragActive = ref(false)
+let uploadController: AbortController | undefined
+let pollTimer: ReturnType<typeof setTimeout> | undefined
+let typingTimer: ReturnType<typeof setInterval> | undefined
+let disposed = false
+let reducedMotion = false
+let detailRequest = 0
+const active = (task?: Task) => !!task && ['uploading', 'preparing', 'recognizing'].includes(task.status)
+const busy = computed(() => uploading.value || active(detail.value) || tasks.value.some(active))
+const records = computed(() => pendingTask.value ? [pendingTask.value, ...tasks.value] : tasks.value)
+const selectedTask = computed(() => selectedId.value === 0 ? pendingTask.value : detail.value)
+const languageOptions = [
+  { value: 'auto', label: '自动识别（推荐）' }, { value: 'zh', label: '中文' },
+  { value: 'en', label: '英语' }, { value: 'ja', label: '日语' }, { value: 'ko', label: '韩语' },
+]
+const modelOptions = [
+  { value: 'base', label: '标准提取（推荐）' }, { value: 'tiny', label: '快速提取 · 适合清晰录音' },
+  { value: 'small', label: '精细提取 · 较慢' }, { value: 'medium', label: '更精细提取 · 耗时较长' },
+]
+const statusLabel: Record<string, string> = { uploading: '正在上传', preparing: '正在准备', recognizing: '正在提取', done: '提取完成', cancelled: '已停止', error: '未完成' }
+const statusDescription = computed(() => {
+  const task = selectedTask.value
+  if (!task) return ''
+  if (task.status === 'uploading') return '文件正在传到本机处理程序，上传完成后自动开始识别。'
+  if (task.status === 'preparing') return '正在读取文件并准备识别。首次使用此提取方式时，可能需要下载资源。'
+  if (task.status === 'recognizing') return task.duration > 0
+    ? `已识别 ${durationLabel(task.recognizedSeconds)} / 共 ${durationLabel(task.duration)}，文字会陆续出现在下方。`
+    : `已识别到 ${durationLabel(task.recognizedSeconds)}，文字会陆续出现在下方。`
+  if (task.status === 'done') return task.text ? '可以检查并修改文字，然后复制或下载。' : '没有识别到讲话内容。请确认文件中有清晰的人声。'
+  return task.error || '已保留识别出的文字。可以重新选择文件再试一次。'
+})
+
+function durationLabel(seconds: number) {
+  const rounded = Math.floor(seconds || 0)
+  return `${Math.floor(rounded / 60)}分${String(rounded % 60).padStart(2, '0')}秒`
+}
+function fileSize(size: number) { return `${(size / 1024 / 1024).toFixed(1)} MB` }
+function dateLabel(date: string) { return new Date(date).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) }
 
 async function checkEnvironment() {
   checking.value = true
   try {
     const { data } = await api.get('/media/status')
+    if (disposed) return
     ready.value = data.ready
     missing.value = data.missing
     error.value = ''
-  } catch (e) { error.value = messageOf(e) }
+  } catch (e) { ready.value = false; error.value = messageOf(e) }
   finally { checking.value = false }
 }
-
-function selectFile(event: Event) {
-  file.value = (event.target as HTMLInputElement).files?.[0]
-  text.value = ''
-  resultName.value = ''
+function chooseFile(value?: File) {
+  if (!value || busy.value) return
+  if (!/\.(mp3|mp4|wav|m4a|aac|flac|ogg|opus|wma|mkv|mov|avi|webm|mpeg|mpg|m4v|wmv|3gp|aiff|aif)$/i.test(value.name)) {
+    message.error('请选择音频或视频文件，例如 MP3、MP4、WAV。'); return
+  }
+  if (value.size === 0 || value.size > 500 * 1024 * 1024) { message.error('请选择非空且不超过 500 MB 的文件'); return }
+  file.value = value
   error.value = ''
 }
+function dropped(event: DragEvent) { dragActive.value = false; chooseFile(event.dataTransfer?.files[0]) }
 
-async function transcribe() {
-  if (!file.value) return
-  if (file.value.size === 0 || file.value.size > 500 * 1024 * 1024) {
-    message.error('文件须非空且不超过 500 MB')
-    return
-  }
-  busy.value = true
-  text.value = ''
+async function loadDetail(id: number, reset = false) {
+  const request = ++detailRequest
+  if (reset) { displayText.value = ''; detail.value = undefined; loadingRecord.value = true }
+  try {
+    const { data } = await api.get<Task>(`/media/tasks/${id}`)
+    if (disposed || selectedId.value !== id || request !== detailRequest) return
+    const previous = detail.value
+    detail.value = data
+    if (!previous || previous.id !== data.id || previous.text !== data.text) editableText.value = data.text
+  } catch (e) { if (!disposed && selectedId.value === id) error.value = messageOf(e) }
+  finally { if (request === detailRequest) loadingRecord.value = false }
+}
+async function refreshRecords() {
+  try {
+    const { data } = await api.get<Task[]>('/media/tasks')
+    if (disposed) return
+    tasks.value = data
+    if (selectedId.value === undefined && data.length) selectedId.value = data[0]!.id
+    if (selectedId.value && !loadingRecord.value) {
+      const record = data.find(task => task.id === selectedId.value)
+      if (!detail.value || detail.value.id !== selectedId.value || record?.updatedAt !== detail.value.updatedAt) await loadDetail(selectedId.value)
+    }
+  } catch (e) { if (!disposed) error.value = messageOf(e) }
+}
+async function poll() {
+  await refreshRecords()
+  if (!disposed) pollTimer = setTimeout(poll, 1500)
+}
+async function selectRecord(task: Task) {
+  if (selectedId.value === task.id) return
+  selectedId.value = task.id
   error.value = ''
-  progress.value = 0
-  controller = new AbortController()
+  if (task.id) await loadDetail(task.id, true)
+  else { ++detailRequest; loadingRecord.value = false; displayText.value = '' }
+}
+async function transcribe() {
+  if (!file.value || busy.value || !ready.value) return
+  uploading.value = true
+  editableText.value = ''
+  error.value = ''
+  selectedId.value = 0
+  ++detailRequest
+  loadingRecord.value = false
+  displayText.value = ''
+  pendingTask.value = { id: 0, filename: file.value.name, size: file.value.size, language: language.value, model: model.value, status: 'uploading', progress: 0, duration: 0, recognizedSeconds: 0, text: '', error: '', createdAt: new Date().toISOString() }
+  await nextTick()
+  resultPanel.value?.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'start' })
+  uploadController = new AbortController()
   const form = new FormData()
   form.append('file', file.value)
   form.append('language', language.value)
   form.append('model', model.value)
   try {
-    const { data } = await api.post('/media/transcribe', form, {
-      timeout: 2 * 60 * 60 * 1000 + 60_000,
-      signal: controller.signal,
-      onUploadProgress: (event) => {
-        if (event.total) progress.value = Math.round(event.loaded * 100 / event.total)
-      },
+    const { data } = await api.post<Task>('/media/transcribe?async=true', form, {
+      timeout: 10 * 60 * 1000,
+      signal: uploadController.signal,
+      onUploadProgress: (event) => { if (event.total && pendingTask.value) pendingTask.value.progress = Math.round(event.loaded * 100 / event.total) },
     })
-    text.value = data.text
-    resultName.value = data.filename
-    if (!data.text) message.info('未识别到讲话内容')
-    else message.success('文字提取完成')
+    tasks.value.unshift(data)
+    pendingTask.value = undefined
+    selectedId.value = data.id
+    detail.value = data
+    editableText.value = ''
   } catch (e) {
-    error.value = controller.signal.aborted ? '转写已取消' : messageOf(e)
-  } finally { busy.value = false; controller = undefined }
+    if (pendingTask.value) {
+      pendingTask.value.status = uploadController.signal.aborted ? 'cancelled' : 'error'
+      pendingTask.value.error = uploadController.signal.aborted ? '已停止上传' : messageOf(e)
+    }
+  } finally { uploading.value = false; uploadController = undefined }
 }
-
+async function cancelTask() {
+  const task = selectedTask.value
+  if (!task) return
+  if (task.id === 0) { uploadController?.abort(); return }
+  cancelling.value = true
+  try { await api.post(`/media/tasks/${task.id}/cancel`); await refreshRecords() }
+  catch (e) { error.value = messageOf(e) }
+  finally { cancelling.value = false }
+}
 async function copyText() {
-  try { await navigator.clipboard.writeText(text.value); message.success('已复制文字') }
+  try { await navigator.clipboard.writeText(editableText.value); message.success('文字已复制') }
   catch { message.error('复制失败，请选中文字手动复制') }
 }
-
 function downloadText() {
-  const url = URL.createObjectURL(new Blob(['\uFEFF' + text.value], { type: 'text/plain;charset=utf-8' }))
+  const url = URL.createObjectURL(new Blob(['\uFEFF' + editableText.value], { type: 'text/plain;charset=utf-8' }))
   const link = document.createElement('a')
   link.href = url
-  link.download = resultName.value.replace(/\.[^.]+$/, '') + '.txt'
+  link.download = (selectedTask.value?.filename || '提取结果').replace(/\.[^.]+$/, '') + '.txt'
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
-
-onMounted(checkEnvironment)
+onMounted(() => {
+  checkEnvironment()
+  poll()
+  reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  typingTimer = setInterval(() => {
+    const target = selectedTask.value?.text || ''
+    if (reducedMotion || !target.startsWith(displayText.value)) { displayText.value = target; return }
+    const remaining = Array.from(target.slice(displayText.value.length))
+    if (remaining.length) {
+      const pinned = liveText.value && liveText.value.scrollHeight - liveText.value.scrollTop - liveText.value.clientHeight < 40
+      displayText.value += remaining.slice(0, Math.max(2, Math.ceil(remaining.length / 20))).join('')
+      if (pinned) nextTick(() => { if (liveText.value) liveText.value.scrollTop = liveText.value.scrollHeight })
+    }
+  }, 30)
+})
+onUnmounted(() => { disposed = true; if (pollTimer) clearTimeout(pollTimer); if (typingTimer) clearInterval(typingTimer) })
 </script>
 
 <template>
-  <section class="media-workspace glass-panel" aria-labelledby="media-title">
-    <a-button :disabled="busy" @click="$emit('back')">← 返回首页</a-button>
-    <h1 id="media-title">音视频转文字</h1>
-    <p>提取音频或视频中的讲话内容，支持 MP3、MP4、WAV、M4A、FLAC、MKV 等格式，最大 500 MB。</p>
-    <p>本地识别，无需连接服务器。首次使用模型需要联网下载；长音视频和较大的模型耗时较长。</p>
-    <a-alert v-if="!ready && !checking" type="warning" show-icon>
-      <template #message>转写环境尚未就绪{{ missing.length ? `：缺少 ${missing.join('、')}` : '' }}</template>
-      <template #description>
-        安装 Python 后运行 <code>pip install -U openai-whisper</code>，并安装 FFmpeg。
-        确认 whisper 和 ffmpeg 已加入 PATH，然后重启应用。
-      </template>
-    </a-alert>
-    <div class="media-status">
-      <span role="status">{{ checking ? '正在检查环境…' : ready ? '本地转写环境已就绪' : '需要安装转写依赖' }}</span>
-      <a-button :loading="checking" :disabled="busy" @click="checkEnvironment">重新检查</a-button>
-    </div>
-    <div class="media-fields">
-      <label for="media-file">音视频文件</label>
-      <input id="media-file" type="file" accept=".mp3,.mp4,.wav,.m4a,.aac,.flac,.ogg,.opus,.wma,.mkv,.mov,.avi,.webm,.mpeg,.mpg,.m4v,.wmv,.3gp,.aiff,.aif" :disabled="busy" @change="selectFile" />
-      <span v-if="file">{{ file.name }} · {{ (file.size / 1024 / 1024).toFixed(1) }} MB</span>
-      <label for="media-language">讲话语言</label>
-      <a-select id="media-language" v-model:value="language" :disabled="busy" :options="[
-        { value: 'auto', label: '自动识别' }, { value: 'zh', label: '中文' },
-        { value: 'en', label: '英语' }, { value: 'ja', label: '日语' }, { value: 'ko', label: '韩语' },
-      ]" />
-      <label for="media-model">识别模型</label>
-      <a-select id="media-model" v-model:value="model" :disabled="busy" :options="[
-        { value: 'tiny', label: 'Tiny · 更快' }, { value: 'base', label: 'Base · 默认' },
-        { value: 'small', label: 'Small · 更准确' }, { value: 'medium', label: 'Medium · 更准确，耗时更长' },
-      ]" />
-    </div>
-    <div class="media-actions">
-      <a-button type="primary" :loading="busy" :disabled="!file || !ready || checking" @click="transcribe">开始提取文字</a-button>
-      <a-button v-if="busy" @click="controller?.abort()">取消转写</a-button>
-    </div>
-    <p v-if="busy" role="status">{{ progress < 100 ? `正在上传 ${progress}%` : '正在识别讲话内容，请稍候…（首次使用可能正在下载模型）' }}</p>
-    <a-alert v-if="error" type="error" :message="error" show-icon />
-    <template v-if="resultName">
-      <h2>提取结果</h2>
-      <p>{{ resultName }}</p>
-      <a-textarea v-model:value="text" :rows="14" aria-label="提取的文字，可编辑" placeholder="未识别到讲话内容" />
-      <div class="media-actions">
-        <a-button :disabled="!text" @click="copyText">复制文字</a-button>
-        <a-button :disabled="!text" @click="downloadText">下载 TXT</a-button>
+  <section class="media-page" aria-labelledby="media-title">
+    <a-button type="text" @click="$emit('back')"><ArrowLeftOutlined /> 返回工具首页</a-button>
+    <header class="media-heading">
+      <div><span class="eyebrow"><AudioOutlined /> 音视频工具</span><h1 id="media-title">把声音变成文字</h1><p>选一个录音或视频，文字会在识别时陆续显示。完成后可复制或下载。</p></div>
+      <span class="media-privacy"><CheckCircleFilled /> 文件在本机处理</span>
+    </header>
+    <a-alert v-if="error" type="error" :message="error" show-icon closable @close="error = ''" />
+    <div class="media-layout">
+      <div class="media-left">
+        <section class="media-panel" aria-labelledby="media-upload-title">
+          <div class="media-panel-heading"><h2 id="media-upload-title"><span class="step-dot">1</span> 选择文件</h2><span class="environment-pill" :class="{ ready }" role="status">{{ checking ? '正在检查…' : ready ? '可以开始' : '需要准备环境' }}</span></div>
+          <button class="media-dropzone" :class="{ dragging: dragActive, chosen: file }" :disabled="busy" @click="fileInput?.click()" @dragover.prevent="dragActive = true" @dragleave="dragActive = false" @drop.prevent="dropped">
+            <CloudUploadOutlined /><strong>{{ file ? file.name : '点击选择，或拖入音视频文件' }}</strong><span>{{ file ? `${fileSize(file.size)} · 点击可更换` : '支持 MP3、MP4、WAV 等常见格式' }}</span><small>每个文件不超过 500 MB</small>
+          </button>
+          <input ref="fileInput" type="file" hidden accept=".mp3,.mp4,.wav,.m4a,.aac,.flac,.ogg,.opus,.wma,.mkv,.mov,.avi,.webm,.mpeg,.mpg,.m4v,.wmv,.3gp,.aiff,.aif" @change="chooseFile(($event.target as HTMLInputElement).files?.[0])" />
+          <div class="media-options">
+            <div><label for="media-language">文件中的语言</label><a-select id="media-language" v-model:value="language" :disabled="busy" :options="languageOptions" /><small>不确定时保持“自动识别”即可。</small></div>
+            <div><label for="media-model">提取方式</label><a-select id="media-model" v-model:value="model" :disabled="busy" :options="modelOptions" /><small>日常录音用“标准提取”；声音复杂时可选精细提取。</small></div>
+          </div>
+          <a-button class="media-start" type="primary" size="large" :disabled="!file || !ready || checking || busy" @click="transcribe">{{ busy ? '已有文件正在提取' : '开始提取文字' }}</a-button>
+          <p class="media-hint">{{ busy ? '你可以返回首页，提取仍会在后台继续。' : '无需其他设置。提取的是讲话内容，不是视频画面上的文字。' }}</p>
+          <a-alert v-if="!ready && !checking" type="warning" show-icon :message="`还需要准备${missing.length ? '：' + missing.join('、') : '转写环境'}`" description="请先完成本机转写环境安装，再点击重新检查。已安装但未识别时，请停止并重新启动程序。" />
+          <details v-if="!ready" class="media-help"><summary>查看环境安装说明</summary><p>安装 Python 后运行 <code>pip install -U openai-whisper</code>，安装 FFmpeg 并加入 PATH。开发模式请重新运行 scripts/dev.ps1。</p></details>
+          <a-button v-if="!ready" :loading="checking" @click="checkEnvironment">重新检查</a-button>
+        </section>
+        <section class="media-panel media-records" aria-labelledby="media-record-title">
+          <div class="media-panel-heading"><h2 id="media-record-title">提取记录</h2><small>{{ records.length }} 条</small></div>
+          <p v-if="!records.length" class="media-empty">开始提取后，记录会立即出现在这里。</p>
+          <button v-for="task in records" :key="task.id" class="media-record" :class="{ selected: selectedId === task.id }" @click="selectRecord(task)">
+            <FileTextOutlined /><span><strong>{{ task.filename }}</strong><small>{{ dateLabel(task.createdAt) }} · {{ fileSize(task.size) }}</small></span><span class="record-state" :class="task.status">{{ statusLabel[task.status] }}{{ active(task) && task.progress > 0 ? ` ${task.progress}%` : '' }}</span>
+          </button>
+          <p v-if="records.length" class="media-hint">记录保存在本机，点击可查看结果。文字编辑只影响本次复制和下载。</p>
+        </section>
       </div>
-    </template>
+      <section ref="resultPanel" class="media-panel media-result" aria-labelledby="media-result-title">
+        <div class="media-panel-heading"><h2 id="media-result-title"><span class="step-dot">2</span> 查看文字</h2><span v-if="selectedTask" class="record-state" :class="selectedTask.status">{{ statusLabel[selectedTask.status] }}</span></div>
+        <template v-if="selectedTask">
+          <h3 class="result-filename">{{ selectedTask.filename }}</h3><small class="media-hint">{{ dateLabel(selectedTask.createdAt) }} · {{ fileSize(selectedTask.size) }}</small>
+          <p class="media-hint" role="status">{{ statusDescription }}</p>
+          <a-progress v-if="active(selectedTask)" :percent="selectedTask.progress" :show-info="selectedTask.status !== 'preparing' && (selectedTask.status === 'uploading' || selectedTask.duration > 0)" status="active" />
+          <div v-if="active(selectedTask)" ref="liveText" class="media-live-text" aria-label="正在提取的文字"><template v-if="displayText">{{ displayText }}<span class="typing-cursor" aria-hidden="true">▍</span></template><span v-else class="media-placeholder">{{ selectedTask.status === 'uploading' ? '上传后将自动开始识别。' : '正在认真听，第一段文字识别完成后会显示在这里…' }}</span></div>
+          <a-textarea v-else v-model:value="editableText" class="media-result-editor" :rows="16" aria-label="提取文字，可编辑" placeholder="没有识别到讲话内容" />
+          <div class="media-result-actions">
+            <a-button v-if="active(selectedTask)" :loading="cancelling" @click="cancelTask">停止提取</a-button>
+            <template v-else><a-button :disabled="!editableText" @click="copyText">复制文字</a-button><a-button type="primary" :disabled="!editableText" @click="downloadText">下载文字文件</a-button></template>
+          </div>
+          <small v-if="active(selectedTask)" class="media-hint">每识别出一段讲话，文字就会逐步显示。较长文件需要更多时间。</small>
+        </template>
+        <div v-else class="media-result-empty"><FileTextOutlined /><h3>{{ loadingRecord ? '正在读取记录…' : '文字会显示在这里' }}</h3><p>选择文件 → 开始提取 → 复制或下载</p><small>返回首页也能继续提取，记录会为你保留。</small></div>
+      </section>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.media-workspace { max-width: 960px; margin: 32px auto; padding: 32px; }
-.media-workspace p { color: #b7bacb; line-height: 1.7; }
-.media-status, .media-actions { display: flex; align-items: center; gap: 16px; margin: 20px 0; flex-wrap: wrap; }
-.media-fields { display: grid; gap: 12px; max-width: 620px; margin: 24px 0; }
-.media-fields label { font-weight: 600; }
-.media-fields input { max-width: 100%; padding: 12px; border: 1px solid #454459; border-radius: 10px; }
-@media (max-width: 600px) { .media-workspace { padding: 20px; margin: 16px 0; } }
+.media-page { width: min(1200px, calc(100% - 48px)); margin: 24px auto 48px; }
+.media-heading { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin: 26px 0 32px; }
+.media-heading h1 { margin: 12px 0; font-size: clamp(30px, 4vw, 44px); letter-spacing: -.035em; }
+.media-heading p { margin: 0; color: var(--muted); line-height: 1.8; }
+.media-privacy { display: flex; gap: 8px; flex-shrink: 0; padding: 10px 14px; border-radius: 30px; color: #8de9bd; background: rgba(94,230,168,.07); font-size: 13px; }
+.media-layout { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.2fr); gap: 24px; margin-top: 20px; align-items: start; }
+.media-left { display: grid; gap: 20px; min-width: 0; }
+.media-panel { border: 1px solid var(--border); border-radius: 22px; padding: 26px; background: rgba(18,21,35,.85); min-width: 0; }
+.media-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 22px; }
+.media-panel-heading h2 { display: flex; align-items: center; gap: 10px; font-size: 18px; margin: 0; }
+.step-dot { display: grid; place-items: center; width: 28px; height: 28px; background: rgba(139,124,255,.16); color: #bbafff; border-radius: 9px; font-size: 14px; }
+.environment-pill { font-size: 12px; color: #ffc76a; }
+.environment-pill.ready { color: #8de9bd; }
+.media-dropzone { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 100%; padding: 30px 18px; border: 1px dashed #646080; border-radius: 16px; background: rgba(139,124,255,.05); color: var(--text); cursor: pointer; text-align: center; }
+.media-dropzone:hover, .media-dropzone.dragging { border-color: #b1a3ff; background: rgba(139,124,255,.12); }
+.media-dropzone:disabled { cursor: default; opacity: .65; }
+.media-dropzone > .anticon { font-size: 34px; color: #b1a3ff; }
+.media-dropzone strong { max-width: 100%; overflow-wrap: anywhere; font-size: 15px; }
+.media-dropzone span, .media-dropzone small { color: var(--muted); font-size: 12px; }
+.media-options { display: grid; gap: 20px; margin: 26px 0; }
+.media-options > div { display: grid; gap: 9px; }
+.media-options label { font-weight: 600; font-size: 14px; }
+.media-options .ant-select { width: 100%; }
+.media-options small, .media-hint, .media-panel-heading small { color: var(--muted); font-size: 12px; line-height: 1.8; }
+.media-start { width: 100%; }
+.media-hint { margin: 12px 0; }
+.media-help { color: var(--muted); font-size: 12px; margin: 14px 0; line-height: 1.8; }
+.media-help summary { cursor: pointer; }
+.media-records { max-height: 460px; overflow: auto; }
+.media-record { display: flex; width: 100%; align-items: center; gap: 12px; padding: 14px 10px; margin: 6px 0; color: var(--text); border: 1px solid transparent; border-radius: 12px; background: transparent; text-align: left; cursor: pointer; }
+.media-record:hover { background: rgba(255,255,255,.04); }
+.media-record.selected { border-color: rgba(139,124,255,.4); background: rgba(139,124,255,.08); }
+.media-record > .anticon { font-size: 20px; color: #b1a3ff; }
+.media-record > span:nth-child(2) { display: grid; flex: 1; min-width: 0; gap: 5px; }
+.media-record strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.media-record small { color: var(--muted); font-size: 11px; }
+.record-state { color: var(--muted); font-size: 12px; flex-shrink: 0; }
+.record-state.done { color: #8de9bd; }
+.record-state.recognizing, .record-state.preparing, .record-state.uploading { color: #b6aaff; }
+.record-state.error { color: #ff8c99; }
+.media-result { min-height: 620px; }
+.result-filename { font-size: 15px; overflow-wrap: anywhere; margin: 0; }
+.media-live-text { min-height: 380px; max-height: 650px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 20px; line-height: 2; background: #0b0e19; border: 1px solid var(--border); border-radius: 12px; margin: 18px 0; }
+.media-placeholder { color: var(--muted); font-size: 13px; }
+.typing-cursor { color: #b6aaff; animation: blink 1s step-end infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.media-result-editor { margin-top: 16px; line-height: 1.9; }
+.media-result-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+.media-result-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 450px; color: var(--muted); text-align: center; }
+.media-result-empty > .anticon { font-size: 44px; color: #756c9c; margin-bottom: 8px; }
+.media-result-empty h3 { font-size: 17px; color: var(--text); margin: 0; }
+.media-result-empty p, .media-result-empty small { line-height: 1.8; font-size: 12px; }
+.media-empty { color: var(--muted); font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .typing-cursor { animation: none; } }
+@media (max-width: 900px) { .media-layout { grid-template-columns: 1fr; } .media-heading { flex-wrap: wrap; } .media-result { min-height: 420px; } }
+@media (max-width: 600px) { .media-page { width: calc(100% - 28px); } .media-panel { padding: 20px; } .media-record { flex-wrap: wrap; } }
 </style>
