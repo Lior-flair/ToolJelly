@@ -1,0 +1,127 @@
+* {
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    font-family: 'Ubuntu Mono', 'monospace';
+    text-align: center;
+    background: repeat url('back.png');
+}
+
+#banner {
+    display: block;
+    text-decoration: none;
+    color: rgb(29, 119, 194);
+    padding: 12px 0 0;
+    text-align: center;
+}
+
+#banner:hover {
+    color: #333;
+}
+
+#container {
+    display: inline-block;
+    margin: 20px auto;
+    box-shadow: 0 0 16px rgba(0,0,0,0.5);
+    -webkit-print-color-adjust: exact;
+}
+
+#container > * {
+    display: block;
+}
+
+.control {
+    position: absolute;
+    background-color: #f8f8f8;
+    top: 0;
+    width: 190px;
+    box-shadow: 0 0 32px rgba(0,0,0,0.5);
+    overflow: hidden;
+    text-align: left;
+}
+
+.control.left {
+    left: 0;
+}
+
+.control.right {
+    right: 0;
+}
+
+hr {
+    margin: 12px 0 0;
+    padding: 0;
+    border: none;
+    height: 1px;
+    background-color: rgba(0,0,0,0.1);
+}
+
+label {
+    display: block;
+    font-size: 12px;
+    color: #555;
+    padding: 12px 4px 4px 4px;
+}
+
+input, textarea, select {
+    font-family: 'Ubuntu Mono', 'monospace';
+    display: block;
+    background-color: #fff;
+    margin: 2px;
+    padding: 0 2px;
+    border: 1px solid #ddd;
+    width: 180px;
+    height: 22px;
+}
+
+#text {
+    height: 48px;
+}
+
+#img-buffer {
+    display: none;
+}
+
+input[type='range'] {
+    -webkit-appearance: none;
+    cursor: pointer;
+}
+
+input::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 3px;
+    background-image: -webkit-gradient(linear, left top, left bottom, color-stop(0, #aaa), color-stop(1, #aaa));
+}
+
+@media print {
+    #container {
+        box-shadow: none;
+    }
+
+    .control {
+        display: none;
+    }
+}
+
+/* Keep the migrated tools and large previews from overlapping. */
+@media screen {
+    body { display: grid; grid-template-columns: 190px minmax(0, 1fr) 190px; align-items: start; gap: 20px; padding: 16px; }
+    .control { position: static; width: 190px; border-radius: 12px; }
+    .control.left { grid-column: 1; grid-row: 1; }
+    .control.right { grid-column: 3; grid-row: 1; }
+    #container { grid-column: 2; grid-row: 1; max-width: 100%; overflow: auto; margin: 0 auto; }
+    input[type='file'] { height: auto; padding: 4px 0; }
+    input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid #8b7cff; }
+}
+@media screen and (max-width: 720px) {
+    body { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 12px; }
+    #container { grid-column: 1 / -1; grid-row: 1; }
+    .control.left { grid-column: 1; grid-row: 2; }
+    .control.right { grid-column: 2; grid-row: 2; }
+    .control { width: 100%; }
+    input, textarea, select { box-sizing: border-box; width: calc(100% - 8px); }
+}
