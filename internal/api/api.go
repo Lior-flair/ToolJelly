@@ -30,6 +30,7 @@ type API struct {
 	analysisUploads  map[string]*uploadSession
 	adminMu          sync.Mutex
 	sessions         map[string]time.Time
+	transcriptionMu  sync.Mutex
 }
 
 type nginxCheck struct {
@@ -58,6 +59,8 @@ func (a *API) Router() *gin.Engine {
 	api.GET("/admin/verify", a.verifyAdmin)
 	api.POST("/admin/logout", a.logoutAdmin)
 	api.POST("/system/open-url", a.openExternalURL)
+	api.GET("/media/status", a.mediaStatus)
+	api.POST("/media/transcribe", a.transcribeMedia)
 	api.GET("/servers", a.listServers)
 	api.GET("/servers/export", a.exportServers)
 	api.POST("/servers", a.createServer)

@@ -14,6 +14,7 @@ import DeployWizard from './components/DeployWizard.vue'
 import DeveloperAuth from './components/DeveloperAuth.vue'
 import DeveloperConsole from './components/DeveloperConsole.vue'
 import ServerManager from './components/ServerManager.vue'
+import MediaTranscriber from './components/MediaTranscriber.vue'
 import type { Server } from './types'
 
 type Operation = 'create' | 'replace'
@@ -28,6 +29,7 @@ const developerAuthOpen = ref(false)
 const developerConfigured = ref(false)
 const developerUnlocked = ref(false)
 const developerConsoleOpen = ref(false)
+const mediaOpen = ref(false)
 
 const themeConfig = {
   algorithm: antTheme.darkAlgorithm,
@@ -120,6 +122,7 @@ function openDeveloperConsole() {
 }
 
 function goHome() {
+  if (mediaOpen.value) return
   if (developerConsoleOpen.value) {
     message.info('请使用开发者页面内的“返回首页”，以检查未保存修改')
     return
@@ -162,8 +165,9 @@ onMounted(() => {
       </header>
 
       <main id="main-content">
+        <MediaTranscriber v-if="mediaOpen" @back="mediaOpen = false" />
         <DeveloperConsole
-          v-if="developerConsoleOpen"
+          v-else-if="developerConsoleOpen"
           :server="selectedServer"
           @back="developerConsoleOpen = false"
           @connect="openServerManager"
@@ -187,6 +191,15 @@ onMounted(() => {
           </div>
 
           <div class="action-grid">
+            <button class="action-card update-card" @click="mediaOpen = true">
+              <span class="action-icon"><CodeOutlined /></span>
+              <span class="action-copy">
+                <small>MEDIA TO TEXT</small>
+                <strong>音视频转文字</strong>
+                <span>上传音频或视频，提取讲话内容并导出文字</span>
+              </span>
+              <span class="action-arrow" aria-hidden="true">→</span>
+            </button>
             <button class="action-card create-card" @click="start('create')">
               <span class="action-icon"><PlusOutlined /></span>
               <span class="action-copy">

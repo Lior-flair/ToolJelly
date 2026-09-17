@@ -1,4 +1,16 @@
 $ErrorActionPreference = "Stop"
+
+# A terminal or IDE opened before dependency installation still has the old PATH.
+# Keep its process-specific entries and add the latest registered tool paths.
+$devPathEntries = @($env:Path -split ';')
+foreach ($pathScope in @('User', 'Machine')) {
+    $registeredPath = [Environment]::GetEnvironmentVariable('Path', $pathScope)
+    if ($registeredPath) {
+        $devPathEntries += [Environment]::ExpandEnvironmentVariables($registeredPath) -split ';'
+    }
+}
+$env:Path = ($devPathEntries | Where-Object { $_ } | Select-Object -Unique) -join ';'
+
 $root = Split-Path -Parent $PSScriptRoot
 $web = Join-Path $root "web"
 $viteLog = Join-Path $root "tmp\vite-dev.log"
