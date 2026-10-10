@@ -147,9 +147,14 @@ func (a *API) Router() *gin.Engine {
 			return
 		}
 		if file, err := a.Static.Open(name); err == nil {
-			_ = file.Close()
-			c.FileFromFS(name, a.Static)
-			return
+			defer file.Close()
+			if info, err := file.Stat(); err == nil && !info.IsDir() {
+				// FileServer redirects nested index.html requests to directories,
+				// which must not fall back to the Vue application inside an iframe.
+				c.Status(http.StatusOK)
+				http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), file)
+				return
+			}
 		}
 		a.serveIndex(c)
 	})
