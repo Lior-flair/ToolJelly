@@ -66,3 +66,45 @@ func TestDeploymentConfigCandidatesSupportsSitesEnabledWildcard(t *testing.T) {
 		t.Fatalf("unexpected sites-enabled candidate: %#v", candidates)
 	}
 }
+
+func TestSelectDeploymentPort(t *testing.T) {
+	custom := func(port int) *int { return &port }
+	cases := []struct {
+		name      string
+		reference int
+		custom    *int
+		used      map[int]bool
+		blocked   map[int]bool
+		want      int
+		wantError string
+	}{
+		{name: "automatic", reference: 8080, want: 8081},
+		{name: "skip occupied and blocked", reference: 8080, used: map[int]bool{8081: true}, blocked: map[int]bool{8079: true}, want: 8082},
+		{name: "custom beyond nearby range", reference: 8080, custom: custom(9000), want: 9000},
+		{name: "occupied custom", reference: 8080, custom: custom(9000), used: map[int]bool{9000: true}, wantError: "占用"},
+		{name: "blocked custom", reference: 8080, custom: custom(9000), blocked: map[int]bool{9000: true}, wantError: "防火墙"},
+		{name: "zero custom", reference: 8080, custom: custom(0), wantError: "1–65535"},
+		{name: "negative custom", reference: 8080, custom: custom(-1), wantError: "1–65535"},
+		{name: "overflow custom", reference: 8080, custom: custom(65536), wantError: "1–65535"},
+		{name: "minimum custom", reference: 8080, custom: custom(1), want: 1},
+		{name: "maximum custom", reference: 8080, custom: custom(65535), want: 65535},
+		{name: "automatic lower boundary", reference: 1, want: 2},
+		{name: "automatic upper boundary", reference: 65535, want: 65534},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := selectDeploymentPort(tc.reference, tc.custom, tc.used, func(port int) bool { return !tc.blocked[port] })
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("got %d, %v; want error containing %q", got, err, tc.wantError)
+				}
+			} else if err != nil || got != tc.want {
+				t.Fatalf("got %d, %v; want %d", got, err, tc.want)
+			}
+		})
+	}
+	_, err := selectDeploymentPort(8080, nil, nil, func(int) bool { return false })
+	if err == nil {
+		t.Fatal("expected an error when no ports are allowed")
+	}
+}

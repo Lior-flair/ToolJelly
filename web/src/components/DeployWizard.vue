@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import {
   ArrowLeftOutlined,
@@ -82,6 +82,14 @@ const deploymentError = ref('')
 const openingWebsite = ref(false)
 const buildMode = ref<'auto' | 'source' | 'prebuilt'>('auto')
 const advancedOpen = ref(false)
+const customPort = ref<number | null>(null)
+let suggestionRequest = 0
+const customPortValid = computed(() => customPort.value == null || (Number.isInteger(customPort.value) && customPort.value >= 1 && customPort.value <= 65535))
+watch([siteName, customPort, selectedKey], () => {
+  suggestion.value = undefined
+  suggestionRequest++
+  preparing.value = false
+}, { flush: 'sync' })
 const npmCache = ref<{ path: string; sizeBytes: number; fileCount: number }>()
 const cacheBusy = ref(false)
 const deploymentController = ref<AbortController>()
@@ -114,6 +122,9 @@ const stageLabels: Record<string, string> = {
 }
 const targetRoot = computed(() => isCreate.value ? suggestion.value?.root : selectedService.value?.rootPath)
 const publishedPort = computed(() => isCreate.value ? suggestion.value?.port : selectedService.value?.listenPort)
+const portDisplay = computed(() => isCreate.value
+  ? (customPort.value ?? suggestion.value?.port ?? '自动分配（配置检查后显示）')
+  : selectedService.value?.listenPort)
 const websiteURL = computed(() => {
   const port = publishedPort.value
   if (!port) return ''
@@ -239,22 +250,26 @@ function artifactPath(file: File) {
 }
 
 async function prepareSuggestion() {
-  if (!isCreate.value || !selectedService.value || !siteNameValid.value) return undefined
+  if (!isCreate.value || !selectedService.value || !siteNameValid.value || !customPortValid.value) return undefined
+  const request = ++suggestionRequest
   preparing.value = true
   try {
     const { data } = await api.post(`/servers/${props.server.id}/deploy/suggest`, {
       referencePort: selectedService.value.listenPort,
       referenceRoot: selectedService.value.rootPath,
       siteName: siteName.value,
+      port: customPort.value ?? undefined,
     })
+    if (request !== suggestionRequest) return undefined
     suggestion.value = data
     return data as Suggestion
   } catch (error) {
+    if (request !== suggestionRequest) return undefined
     suggestion.value = undefined
     message.error(messageOf(error))
     return undefined
   } finally {
-    preparing.value = false
+    if (request === suggestionRequest) preparing.value = false
   }
 }
 
@@ -409,6 +424,10 @@ function consumeDeployStream(text: string, state: { consumed: number; streamErro
 }
 
 async function deploy() {
+  if (isCreate.value && !customPortValid.value) {
+    message.warning('端口需为 1–65535 的整数')
+    return
+  }
   if (!selectedService.value) return
   if (isCreate.value && !siteNameValid.value) {
     message.warning('网站名称需为 2–32 位英文字母，可包含数字和连字符')
@@ -552,7 +571,7 @@ onMounted(loadServices)
             <span class="site-symbol"><GlobalOutlined /></span>
             <span class="site-copy">
               <strong>{{ serviceName(service) }}</strong>
-              <span class="site-port">{{ isCreate ? '以这个网站的设置为参考' : '更新这个网站的内容' }}</span>
+              <span class="site-port">端口：{{ service.listenPort }} · {{ isCreate ? '以这个网站的设置为参考' : '更新这个网站的内容' }}</span>
             </span>
             <span v-if="service.hasProxy" class="site-tag">包含网站接口</span>
             <CheckCircleFilled class="site-check" />
@@ -561,7 +580,7 @@ onMounted(loadServices)
         </div>
 
         <div class="wizard-actions">
-          <span>{{ selectedService ? `已选择：${serviceName(selectedService)}` : '请选择一个网站继续' }}</span>
+          <span>{{ selectedService ? `已选择：${serviceName(selectedService)} · 端口：${selectedService.listenPort}` : '请选择一个网站继续' }}</span>
           <a-button type="primary" size="large" :disabled="!selectedService" @click="nextStep">继续</a-button>
         </div>
       </div>
@@ -580,7 +599,7 @@ onMounted(loadServices)
             @blur="prepareSuggestion"
           />
           <p v-if="siteName && !siteNameValid" class="field-error" role="alert">请输入 2–32 位英文字母，可包含数字和连字符。</p>
-          <p v-else class="field-hint">无需填写端口和保存路径，系统会自动生成并检查。</p>
+          <p v-else class="field-hint">系统会自动生成端口和保存路径，也可在构建高级选项中自定义端口。</p>
         </div>
 
         <div class="upload-section">
@@ -634,6 +653,8 @@ onMounted(loadServices)
         <section class="build-options">
           <button type="button" @click="toggleAdvanced"><span><SettingOutlined /><span><strong>构建高级选项</strong><small>默认自动识别，一般无需修改</small></span></span><i>{{ advancedOpen ? '收起' : '展开' }}</i></button>
           <div v-if="advancedOpen" class="build-options-body">
+            <label for="deployment-port"><span><strong>{{ isCreate ? '自定义端口' : '更新端口' }}</strong><small>{{ isCreate ? '留空自动分配，范围 1–65535；发布前检查占用和防火墙。' : '沿用原网站端口，更新时不可自定义。' }}</small></span><a-input-number v-if="isCreate" id="deployment-port" v-model:value="customPort" :min="1" :max="65535" :precision="0" :status="customPortValid ? undefined : 'error'" placeholder="自动分配" @blur="prepareSuggestion" /><a-input-number v-else id="deployment-port" :value="selectedService?.listenPort" disabled /></label>
+            <p v-if="isCreate && !customPortValid" class="field-error" role="alert">端口需为 1–65535 的整数。</p>
             <label><span><strong>发布方式</strong><small>“直接发布”不会执行 npm，只发布已有构建产物。</small></span><a-radio-group v-model:value="buildMode"><a-radio-button value="auto">自动识别</a-radio-button><a-radio-button value="source">构建源码</a-radio-button><a-radio-button value="prebuilt">直接发布产物</a-radio-button></a-radio-group></label>
             <label><span><strong>npm 下载缓存</strong><small>{{ npmCache ? `${formatBytes(npmCache.sizeBytes)} · ${npmCache.fileCount} 个文件` : '正在读取缓存状态' }}</small></span><a-button danger :loading="cacheBusy" @click="clearBuildCache"><DeleteOutlined />清理缓存</a-button></label>
           </div>
@@ -641,12 +662,12 @@ onMounted(loadServices)
 
         <div class="publish-summary">
           <span class="summary-icon"><SafetyCertificateOutlined /></span>
-          <div><strong>{{ isCreate ? '将复制模板配置并发布新网站' : '只替换网站文件' }}</strong><small>{{ isCreate ? `模板：${selectedService && serviceName(selectedService)}` : 'Nginx 配置、端口和服务状态均保持不变' }}</small></div>
+          <div><strong>{{ isCreate ? '将复制模板配置并发布新网站' : '只替换网站文件' }}</strong><small>{{ isCreate ? `发布端口：${portDisplay}` : `更新端口：${portDisplay}（不可修改）` }}</small><small>{{ isCreate ? `模板：${selectedService && serviceName(selectedService)}` : 'Nginx 配置、端口和服务状态均保持不变' }}</small></div>
           <a-button
             type="primary"
             size="large"
             :loading="busy || preparing"
-            :disabled="!files.length || (isCreate && !siteNameValid)"
+            :disabled="!files.length || (isCreate && (!siteNameValid || !customPortValid))"
             @click="deploy"
           >{{ isCreate ? '创建并发布' : '开始更新' }}</a-button>
         </div>
@@ -656,7 +677,7 @@ onMounted(loadServices)
     <section v-else-if="phase === 'deploying'" class="progress-card glass-panel" aria-live="polite">
       <span class="eyebrow">DEPLOYMENT IN PROGRESS</span>
       <h1>{{ isCreate ? '正在创建网站' : '正在更新网站' }}</h1>
-      <p>请保持窗口开启，文件将在校验完成后一次性发布。</p>
+      <p>{{ isCreate ? '发布端口' : '更新端口' }}：{{ publishedPort }}。请保持窗口开启，文件将在校验完成后一次性发布。</p>
       <a-button danger :loading="cancelling" class="cancel-deployment" @click="cancelDeployment"><StopOutlined />取消任务</a-button>
       <div class="progress-number"><strong>{{ overallPercent }}</strong><span>%</span></div>
       <a-progress :percent="overallPercent" :show-info="false" :status="deploymentError ? 'exception' : 'active'" />
@@ -689,6 +710,7 @@ onMounted(loadServices)
       <dl class="success-details">
         <div><dt>服务器</dt><dd>{{ server.name || server.ip }}</dd></div>
         <div><dt>网站</dt><dd>{{ isCreate ? siteName : (selectedService && serviceName(selectedService)) }}</dd></div>
+        <div><dt>{{ isCreate ? '发布端口' : '更新端口' }}</dt><dd>{{ publishedPort }}</dd></div>
         <div><dt>发布目录</dt><dd>{{ targetRoot }}</dd></div>
       </dl>
       <section class="website-access" aria-label="网站访问链接">
@@ -704,7 +726,7 @@ onMounted(loadServices)
           <ExportOutlined />浏览器打开
         </a-button>
       </section>
-      <div class="success-actions"><a-button @click="emit('finished')">返回首页</a-button><a-button type="primary" @click="phase = 'form'; step = 0; files = []; siteName = ''; suggestion = undefined">继续发布</a-button></div>
+      <div class="success-actions"><a-button @click="emit('finished')">返回首页</a-button><a-button type="primary" @click="phase = 'form'; step = 0; files = []; siteName = ''; customPort = null; suggestion = undefined">继续发布</a-button></div>
     </section>
   </section>
 </template>

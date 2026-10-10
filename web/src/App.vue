@@ -18,6 +18,7 @@ import DeveloperConsole from './components/DeveloperConsole.vue'
 import ServerManager from './components/ServerManager.vue'
 import MediaTranscriber from './components/MediaTranscriber.vue'
 import QrcodePreview from './components/QrcodePreview.vue'
+import LocalizationTool from './components/LocalizationTool.vue'
 import type { Server } from './types'
 
 type Operation = 'create' | 'replace'
@@ -34,6 +35,7 @@ const developerUnlocked = ref(false)
 const developerConsoleOpen = ref(false)
 const mediaOpen = ref(false)
 const qrcodeOpen = ref(false)
+const localizationOpen = ref(false)
 
 const themeConfig = {
   algorithm: antTheme.darkAlgorithm,
@@ -128,6 +130,7 @@ function openDeveloperConsole() {
 function goHome() {
   mediaOpen.value = false
   qrcodeOpen.value = false
+  localizationOpen.value = false
   if (developerConsoleOpen.value) {
     message.info('请使用开发者页面内的“返回首页”，以检查未保存修改')
     return
@@ -160,7 +163,7 @@ onMounted(() => {
           <span class="brand-mark"><RocketOutlined /></span>
           <span><strong>Zero DevOps</strong><small>简单好用的工作工具箱</small></span>
         </button>
-        <div v-if="!mediaOpen && !qrcodeOpen" class="server-control">
+        <div v-if="!mediaOpen && !qrcodeOpen && !localizationOpen" class="server-control">
           <span class="connection-dot" :class="{ online: selectedServer }" aria-hidden="true"></span>
           <div><small>{{ selectedServer ? '网站发布服务器' : '网站发布设置' }}</small><strong>{{ serverLabel }}</strong></div>
           <a-button type="text" :loading="loadingServers" @click="openServerManager">
@@ -172,6 +175,7 @@ onMounted(() => {
       <main id="main-content">
         <MediaTranscriber v-if="mediaOpen" @back="mediaOpen = false" />
         <QrcodePreview v-else-if="qrcodeOpen" @back="qrcodeOpen = false" />
+        <LocalizationTool v-else-if="localizationOpen" @back="localizationOpen = false" />
         <DeveloperConsole
           v-else-if="developerConsoleOpen"
           :server="selectedServer"
@@ -208,6 +212,11 @@ onMounted(() => {
           <section class="home-category" aria-labelledby="page-tools-title">
             <div class="category-heading"><div><h2 id="page-tools-title">页面工具</h2><p>生成二维码，实时调整样式和预览效果。</p></div><span class="category-note">在本机使用</span></div>
             <div class="action-grid file-tools-grid">
+                            <button class="action-card update-card" @click="localizationOpen = true">
+                <span class="action-icon"><CodeOutlined /></span>
+                <span class="action-copy"><small>JSON ↔ Excel / CSV</small><strong>多语言导入导出</strong><span>扫描语言目录，勾选导出表格，导入后复制嵌套或平铺 JSON。</span></span>
+                <span class="action-arrow" aria-hidden="true">→</span>
+              </button>
               <button class="action-card update-card" @click="qrcodeOpen = true">
                 <span class="action-icon"><QrcodeOutlined /></span>
                 <span class="action-copy"><small>文字 / 链接 → 二维码</small><strong>二维码预览</strong><span>调整颜色、尺寸和纠错等级，添加文字标签或图片。</span></span>

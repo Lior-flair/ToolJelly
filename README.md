@@ -42,7 +42,7 @@ Prerequisites: Go 1.23+, Node.js 20+, and npm.
 
 The Windows development launcher keeps the production architecture: a native WebView2 window, the Go API, SQLite, and the Vue UI. Vue is loaded from Vite for instant HMR; Air watches Go files, rebuilds the GUI development executable, and restarts it after backend changes. Development data is isolated under `data-dev/`.
 
-```powershell
+```sh
 .\scripts\dev.ps1
 ```
 

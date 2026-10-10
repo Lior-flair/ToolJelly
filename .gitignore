@@ -10,3 +10,5 @@ internal/frontend/dist/*
 *.log
 .idea
 .cache
+.tmp-chrome-qrcode
+.tmp-chrome-qrcode-2

@@ -61,6 +61,8 @@ func (a *API) Router() *gin.Engine {
 	api.GET("/admin/verify", a.verifyAdmin)
 	api.POST("/admin/logout", a.logoutAdmin)
 	api.POST("/system/open-url", a.openExternalURL)
+	api.POST("/localization/export", a.exportLocalization)
+	api.POST("/localization/import", a.importLocalization)
 	api.GET("/media/status", a.mediaStatus)
 	api.POST("/media/transcribe", a.transcribeMedia)
 	api.GET("/media/tasks", a.listMediaTasks)

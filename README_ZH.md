@@ -113,3 +113,14 @@ location /api/ {
 ## 安全说明
 
 在将本工具部署到可信网络之外前，应配置 SSH 主机密钥校验；为实现零门槛上手，当前初始脚手架会接受 SSH 主机密钥。面向互联网使用前，请为 HTTP 服务配置 TLS、妥善保护 `data/master.key` 和 SQLite 数据库、选择强管理员密码，并增加 SSH 主机密钥固定校验。远程命令参数已经过 Shell 引号转义，Nginx 路径也受到限制，但部署操作本身仍会授予较高的文件系统访问权限。
+
+### 多语言 Excel / CSV 导入导出
+
+首页「页面工具」→「多语言导入导出」。
+
+- **导出**：选择语言目录，按实际结构选择「语言文件」（如 `locales/en.json`）或「语言文件夹」（如 `locales/en/common.json`），设置源 JSON 是嵌套还是平铺，勾选语言并导出 `.xlsx` 或 UTF-8 CSV。表头为 `key,en,zh-CN,...`，语言名称来自 JSON 文件名或语言文件夹名。
+- **嵌套 key**：`{"common":{"save":"Save"}}` 导出为 `common.save`。语言文件夹模式保留文件命名空间，例如 `en/common.json` 的 `save` 导出为 `common.save`。请选择直接包含语言文件夹的父目录。
+- **导入**：选择 `.xlsx`、`.xlsm` 或 UTF-8 `.csv`，选择生成嵌套或平铺 key，点击「识别并生成 JSON」，然后按语言复制。Excel 读取第一个工作表，所有翻译按字符串保留，空白单元格生成空字符串，不修改项目源文件。
+- 目前支持 JSON 字符串翻译，不支持 JS/TS 语言模块、数组、数字、布尔值或 null。重复语言名、重复 key、路径冲突及无效文件会显示错误；扫描有错误时需修正后再导出，避免遗漏翻译。嵌套源 JSON 的字段名不能包含点号，已有点号 key 请使用平铺模式。
+
+功能校验：`node web/tests/localization.test.mjs`、`go test ./internal/api -run TestLocalization`。

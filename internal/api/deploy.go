@@ -35,6 +35,7 @@ type deploymentSuggestionInput struct {
 	ReferencePort int    `json:"referencePort"`
 	ReferenceRoot string `json:"referenceRoot"`
 	SiteName      string `json:"siteName"`
+	Port          *int   `json:"port"`
 }
 
 var siteNameRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{1,31}$`)
@@ -47,6 +48,11 @@ func (a *API) suggestDeployment(c *gin.Context) {
 	var input deploymentSuggestionInput
 	if err := c.ShouldBindJSON(&input); err != nil || input.ReferencePort < 1 || input.ReferencePort > 65535 || !safeRoot(input.ReferenceRoot) || !siteNameRE.MatchString(input.SiteName) {
 		fail(c, http.StatusBadRequest, "select a reference website and enter a 2-32 character English site name")
+		return
+	}
+
+	if input.Port != nil && (*input.Port < 1 || *input.Port > 65535) {
+		fail(c, http.StatusBadRequest, "端口需为 1–65535 的整数")
 		return
 	}
 
@@ -63,28 +69,14 @@ func (a *API) suggestDeployment(c *gin.Context) {
 	}
 
 	firewallKind, firewallEnabled := a.remoteFirewallState(id)
-	port := 0
-	portAllowed := !firewallEnabled
-	for distance := 1; distance <= 100 && port == 0; distance++ {
-		for _, candidate := range []int{input.ReferencePort + distance, input.ReferencePort - distance} {
-			if candidate < 1 || candidate > 65535 || used[candidate] {
-				continue
-			}
-			allowed := !firewallEnabled || a.remoteFirewallAllows(id, firewallKind, candidate)
-			if allowed {
-				port, portAllowed = candidate, allowed
-				break
-			}
-		}
-	}
-	if port == 0 {
-		message := "no nearby unused port was found"
-		if firewallEnabled {
-			message = "no nearby unused port is currently allowed by the active firewall"
-		}
-		fail(c, http.StatusConflict, message)
+	port, portErr := selectDeploymentPort(input.ReferencePort, input.Port, used, func(candidate int) bool {
+		return !firewallEnabled || a.remoteFirewallAllows(id, firewallKind, candidate)
+	})
+	if portErr != nil {
+		fail(c, http.StatusConflict, portErr.Error())
 		return
 	}
+	portAllowed := true
 
 	parent := path.Dir(strings.TrimRight(input.ReferenceRoot, "/"))
 	if parent == "." || parent == "/" {
@@ -116,6 +108,29 @@ func (a *API) suggestDeployment(c *gin.Context) {
 		renamed = true
 	}
 	fail(c, http.StatusConflict, "could not find a unique destination directory")
+}
+
+func selectDeploymentPort(reference int, custom *int, used map[int]bool, allowed func(int) bool) (int, error) {
+	if custom != nil {
+		if *custom < 1 || *custom > 65535 {
+			return 0, errors.New("端口需为 1–65535 的整数")
+		}
+		if used[*custom] {
+			return 0, errors.New("自定义端口已被 Nginx 占用，请选择其他端口")
+		}
+		if !allowed(*custom) {
+			return 0, errors.New("防火墙尚未放行自定义端口，请先放行或选择其他端口")
+		}
+		return *custom, nil
+	}
+	for distance := 1; distance <= 100; distance++ {
+		for _, candidate := range []int{reference + distance, reference - distance} {
+			if candidate >= 1 && candidate <= 65535 && !used[candidate] && allowed(candidate) {
+				return candidate, nil
+			}
+		}
+	}
+	return 0, errors.New("附近没有未占用且已被防火墙放行的端口，请在高级选项中自定义端口")
 }
 
 func (a *API) remoteFirewallState(id uint) (string, bool) {
