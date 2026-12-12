@@ -10,11 +10,52 @@ foreach ($pathScope in @('User', 'Machine')) {
     }
 }
 $env:Path = ($devPathEntries | Where-Object { $_ } | Select-Object -Unique) -join ';'
+if (-not $env:MISE_INSTALLS_DIR) {
+    $miseInstallsDir = [Environment]::GetEnvironmentVariable('MISE_INSTALLS_DIR', 'User')
+    if ($miseInstallsDir) {
+        $env:MISE_INSTALLS_DIR = $miseInstallsDir
+    }
+}
 
 $root = Split-Path -Parent $PSScriptRoot
 $web = Join-Path $root "web"
 $viteLog = Join-Path $root "tmp\vite-dev.log"
 $viteErrorLog = Join-Path $root "tmp\vite-dev-error.log"
+
+$npm = Get-Command npm -CommandType Application -ErrorAction SilentlyContinue
+if (-not $npm) {
+    throw "npm was not found. Activate an installed Node.js version or add Node.js to PATH."
+}
+
+$compilerBin = Join-Path $root "tmp\dev-toolchain\w64devkit\bin"
+if (-not (Get-Command gcc -CommandType Application -ErrorAction SilentlyContinue) -and
+    (Test-Path -LiteralPath (Join-Path $compilerBin "gcc.exe") -PathType Leaf)) {
+    $env:Path = "$compilerBin;$env:Path"
+}
+$env:CGO_ENABLED = "1"
+
+# Air also invokes go by name, so expose the resolved SDK to child processes.
+$goExe = (Get-Command go.exe -CommandType Application -ErrorAction SilentlyContinue).Source
+if (-not $goExe) {
+    $goCandidates = @(
+        if ($env:GOROOT) { Join-Path $env:GOROOT "bin\go.exe" }
+        if ($env:MISE_INSTALLS_DIR) { Join-Path $env:MISE_INSTALLS_DIR "go\global\bin\go.exe" }
+        "$env:LOCALAPPDATA\mise\shims\go.exe"
+    )
+    $goExe = $goCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+}
+if (-not $goExe) {
+    throw "Go was not found. Check PATH, GOROOT or MISE_INSTALLS_DIR."
+}
+$goRoot = & $goExe env GOROOT
+if ($LASTEXITCODE -ne 0 -or -not $goRoot) {
+    throw "Could not resolve the Go SDK using $goExe."
+}
+$goBin = Join-Path $goRoot "bin"
+$goExe = Join-Path $goBin "go.exe"
+$env:Path = "$goBin;$env:Path"
+& $goExe version
+if ($LASTEXITCODE -ne 0) { throw "Go could not start from $goExe." }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $root "tmp") | Out-Null
 
@@ -31,7 +72,10 @@ function Get-FreeTcpPort {
 Push-Location $web
 try {
     if (-not (Test-Path "node_modules")) {
-        npm install
+        & $npm.Source install
+        if ($LASTEXITCODE -ne 0) {
+            throw "npm install failed with exit code $LASTEXITCODE."
+        }
     }
 } finally {
     Pop-Location
@@ -48,7 +92,7 @@ $env:ZDS_ADDRESS = "127.0.0.1:$apiPort"
 $env:ZDS_API_URL = "http://127.0.0.1:$apiPort"
 $env:GIN_MODE = "debug"
 
-$vite = Start-Process -FilePath "npm.cmd" `
+$vite = Start-Process -FilePath $npm.Source `
     -ArgumentList @("run", "dev", "--", "--host", "127.0.0.1", "--port", "$uiPort", "--strictPort") `
     -WorkingDirectory $web `
     -WindowStyle Hidden `
@@ -80,7 +124,7 @@ try {
     }
     Push-Location $root
     try {
-        go run github.com/air-verse/air@v1.61.7 -c .air.toml
+        & $goExe run github.com/air-verse/air@v1.61.7 -c .air.toml
     } finally {
         Pop-Location
     }
