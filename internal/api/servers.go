@@ -20,7 +20,7 @@ type serverInput struct {
 	IP       string `json:"ip" binding:"required"`
 	Port     int    `json:"port" binding:"required,min=1,max=65535"`
 	Username string `json:"username" binding:"required"`
-	Password string `json:"password" binding:"required"`
+	Password string `json:"password"`
 }
 
 var hostnameLabelRE = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
@@ -79,7 +79,7 @@ func (a *API) listServers(c *gin.Context) {
 
 func (a *API) createServer(c *gin.Context) {
 	var input serverInput
-	if err := c.ShouldBindJSON(&input); err != nil {
+	if err := c.ShouldBindJSON(&input); err != nil || input.Password == "" || strings.TrimSpace(input.Username) == "" {
 		fail(c, http.StatusBadRequest, "valid server address, port, username and password are required")
 		return
 	}
@@ -99,6 +99,66 @@ func (a *API) createServer(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, server.View())
+}
+
+func (a *API) updateServer(c *gin.Context) {
+	id, ok := idParam(c)
+	if !ok {
+		return
+	}
+	server, ok := a.server(c, id)
+	if !ok {
+		return
+	}
+	var input serverInput
+	if err := c.ShouldBindJSON(&input); err != nil || strings.TrimSpace(input.Username) == "" {
+		fail(c, http.StatusBadRequest, "请填写有效的地址、端口和登录账号")
+		return
+	}
+	address, err := normalizeServerAddress(input.IP)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "服务器地址无效")
+		return
+	}
+	retry := c.Query("connect") == "true"
+	endpointChanged := address != server.IP || input.Port != server.Port
+	if retry && endpointChanged {
+		fail(c, http.StatusConflict, "服务器地址已变更，请重新选择服务器")
+		return
+	}
+	if (endpointChanged || retry) && input.Password == "" {
+		fail(c, http.StatusBadRequest, "请重新输入登录密码")
+		return
+	}
+	username := strings.TrimSpace(input.Username)
+	changed := endpointChanged || username != server.Username || input.Password != ""
+	if input.Password != "" {
+		server.EncryptedPassword, err = a.Cipher.Encrypt(input.Password)
+		if err != nil {
+			fail(c, http.StatusInternalServerError, "密码加密失败")
+			return
+		}
+	}
+	server.Name, server.IP, server.Port, server.Username = strings.TrimSpace(input.Name), address, input.Port, username
+	if retry && !a.loginServer(c, server, input.Password) {
+		return
+	}
+	result := a.DB.Model(&server).Select("Name", "IP", "Port", "Username", "EncryptedPassword").Updates(&server)
+	if result.Error != nil || result.RowsAffected != 1 {
+		if retry {
+			a.SSH.Drop(id)
+		}
+		fail(c, http.StatusConflict, "保存失败，请检查服务器是否存在或地址与端口是否重复")
+		return
+	}
+	if retry {
+		a.connectedServer(c, server)
+		return
+	}
+	if changed {
+		a.SSH.Drop(id)
+	}
+	c.JSON(http.StatusOK, gin.H{"server": server.View(), "disconnected": changed})
 }
 
 func (a *API) deleteServer(c *gin.Context) {
@@ -126,20 +186,34 @@ func (a *API) connectServer(c *gin.Context) {
 	}
 	password, err := a.Cipher.Decrypt(server.EncryptedPassword)
 	if err != nil {
-		fail(c, http.StatusInternalServerError, "stored credential cannot be decrypted")
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"code": "credential_unavailable", "error": "原密码无法读取，请重新输入账号和密码"})
 		return
 	}
+	if a.loginServer(c, server, password) {
+		a.connectedServer(c, server)
+	}
+}
+
+func (a *API) loginServer(c *gin.Context, server model.Server, password string) bool {
 	endpoint := net.JoinHostPort(server.IP, strconv.Itoa(server.Port))
-	if err := a.SSH.Connect(id, endpoint, server.Username, password); err != nil {
-		fail(c, http.StatusBadGateway, err.Error())
-		return
+	if err := a.SSH.Connect(server.ID, endpoint, server.Username, password); err != nil {
+		if strings.Contains(err.Error(), "unable to authenticate") {
+			c.JSON(http.StatusUnauthorized, gin.H{"code": "ssh_auth_failed", "error": "登录验证失败，请检查账号、密码及服务器是否允许密码登录。"})
+		} else {
+			fail(c, http.StatusBadGateway, err.Error())
+		}
+		return false
 	}
-	blocks, syncErr := a.scanAndSyncNginx(id)
+	return true
+}
+
+func (a *API) connectedServer(c *gin.Context, server model.Server) {
+	blocks, syncErr := a.scanAndSyncNginx(server.ID)
+	response := gin.H{"server": server.View(), "connected": true, "syncedServices": len(blocks)}
 	if syncErr != nil {
-		c.JSON(http.StatusOK, gin.H{"connected": true, "syncError": syncErr.Error()})
-		return
+		response["syncError"] = syncErr.Error()
 	}
-	c.JSON(http.StatusOK, gin.H{"connected": true, "syncedServices": len(blocks)})
+	c.JSON(http.StatusOK, response)
 }
 
 func (a *API) disconnectServer(c *gin.Context) {

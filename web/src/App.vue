@@ -1,19 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watchEffect } from 'vue'
 import { theme as antTheme, message } from 'ant-design-vue'
 import {
   CloudServerOutlined,
-  CodeOutlined,
+  CodeOutlined, FileSearchOutlined,
   AudioOutlined,
   QrcodeOutlined,
-  PlusOutlined,
-  RocketOutlined,
+  GlobalOutlined,
+  AppstoreOutlined, TranslationOutlined, ArrowRightOutlined, DatabaseOutlined,
   SafetyCertificateOutlined,
-  SyncOutlined,
 } from '@ant-design/icons-vue'
 import { api, messageOf } from './api'
-import DeployWizard from './components/DeployWizard.vue'
+import WebsiteManager from './components/WebsiteManager.vue'
 import DeveloperAuth from './components/DeveloperAuth.vue'
+import AnalysisWorkspace from './components/analysis/AnalysisWorkspace.vue'
 import DeveloperConsole from './components/DeveloperConsole.vue'
 import ServerManager from './components/ServerManager.vue'
 import MediaTranscriber from './components/MediaTranscriber.vue'
@@ -21,39 +21,75 @@ import QrcodePreview from './components/QrcodePreview.vue'
 import LocalizationTool from './components/LocalizationTool.vue'
 import type { Server } from './types'
 
-type Operation = 'create' | 'replace'
 
 const servers = ref<Server[]>([])
 const selectedServer = ref<Server>()
-const operation = ref<Operation>()
 const serverManagerOpen = ref(false)
-const pendingOperation = ref<Operation>()
 const loadingServers = ref(false)
 const developerAuthOpen = ref(false)
 const developerConfigured = ref(false)
 const developerUnlocked = ref(false)
-const developerConsoleOpen = ref(false)
-const mediaOpen = ref(false)
-const qrcodeOpen = ref(false)
-const localizationOpen = ref(false)
 
-const themeConfig = {
-  algorithm: antTheme.darkAlgorithm,
+const authTarget = ref<'dev' | 'analysis'>('dev')
+const tools = [
+  { key: 'analysis', title: '前端源码分析', icon: FileSearchOutlined, hint: '扫描源码，查看页面、路由与接口的关联' },
+  { key: 'media', title: '音视频转文字', icon: AudioOutlined, hint: '识别音轨，复制或下载转写文本' },
+  { key: 'locale', title: '多语言导入导出', icon: TranslationOutlined, hint: '在 JSON 与 Excel、CSV 之间转换' },
+  { key: 'qr', title: '二维码预览', icon: QrcodeOutlined, hint: '自定义配色、文字和图标，导出 PNG' },
+] as const
+const release = [
+  { key: 'sites', title: '网站管理', icon: GlobalOutlined },
+  { key: 'servers', title: '服务器管理', icon: CloudServerOutlined },
+] as const
+const groups = [
+  { name: '概览', items: [{ key: 'home', title: '工作台', icon: AppstoreOutlined }] },
+  { name: '网站发布', items: release },
+  { name: '本地工具', items: tools },
+  { name: '开发', items: [{ key: 'dev', title: '开发者模式', icon: CodeOutlined }] },
+] as const
+type Page = typeof groups[number]['items'][number]['key']
+const page = ref<Page>(location.pathname === '/tools/qrcode/index.html' ? 'qr' : 'home')
+const current = computed(() => groups.flatMap(g => [...g.items]).find(i => i.key === page.value))
+const developer = ref<InstanceType<typeof DeveloperConsole>>()
+const wizard = ref<InstanceType<typeof WebsiteManager>>()
+
+function navigate(next: Page) {
+  if (next === page.value) {
+    if (next === 'sites') wizard.value?.close()
+    return
+  }
+  if (developer.value?.pending) return message.info('正在处理配置，请稍候')
+  if (developer.value?.dirty) return message.warning('请先保存或重置配置')
+  if (wizard.value?.busy) return message.warning('请先完成或取消发布')
+  if (next === 'dev' || next === 'analysis') return openProtectedPage(next)
+  if (next === 'servers' || (next === 'sites' && !selectedServer.value)) return openServerManager()
+  page.value = next
+  window.scrollTo(0, 0)
+}
+
+const dark = ref((localStorage.getItem('zero-theme') ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark')
+function toggleTheme() {
+  dark.value = !dark.value
+  localStorage.setItem('zero-theme', dark.value ? 'dark' : 'light')
+}
+watchEffect(() => {
+  document.documentElement.dataset.theme = dark.value ? 'dark' : 'light'
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark.value ? '#101626' : '#eaf2ff')
+})
+const themeConfig = computed(() => ({
+  algorithm: dark.value ? antTheme.darkAlgorithm : antTheme.defaultAlgorithm,
   token: {
-    colorPrimary: '#8b7cff',
-    colorInfo: '#8b7cff',
-    colorSuccess: '#5ee6a8',
-    colorWarning: '#ffc76a',
-    colorError: '#ff7b8b',
-    colorBgBase: '#080a12',
-    colorTextBase: '#f7f7fb',
-    borderRadius: 14,
+    colorPrimary: dark.value ? '#73baff' : '#0866df',
+    colorInfo: dark.value ? '#73baff' : '#0866df',
+    colorBgBase: dark.value ? '#101626' : '#ffffff',
+    colorTextBase: dark.value ? '#f3f7ff' : '#14213b',
+    borderRadius: 12,
     borderRadiusLG: 20,
     fontFamily: "Inter, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif",
     fontSize: 14,
-    controlHeight: 44,
+    controlHeight: 38,
   },
-}
+}))
 
 const serverLabel = computed(() => selectedServer.value
   ? selectedServer.value.name || selectedServer.value.ip
@@ -70,21 +106,18 @@ async function loadServers() {
   }
 }
 
-function start(mode: Operation) {
-  if (!selectedServer.value) {
-    pendingOperation.value = mode
-    serverManagerOpen.value = true
-    return
-  }
-  operation.value = mode
-}
-
 function onConnected(server: Server) {
   selectedServer.value = server
-  if (pendingOperation.value) {
-    operation.value = pendingOperation.value
-    pendingOperation.value = undefined
+  if (page.value !== 'dev') {
+    page.value = 'sites'
+    window.scrollTo(0, 0)
   }
+}
+
+function onServerUpdated(id: number, server?: Server) {
+  if (selectedServer.value?.id !== id) return
+  selectedServer.value = server
+  if (!server && page.value === 'sites') page.value = 'home'
 }
 
 async function disconnect() {
@@ -95,7 +128,7 @@ async function disconnect() {
     // The remote session may already be gone; reset the local UI either way.
   }
   selectedServer.value = undefined
-  operation.value = undefined
+  if (page.value === 'sites') page.value = 'home'
   message.success('已断开服务器')
 }
 
@@ -109,9 +142,10 @@ async function restoreDeveloperSession() {
   }
 }
 
-async function openDeveloperEntry() {
+async function openProtectedPage(target: 'dev' | 'analysis') {
+  authTarget.value = target
   if (developerUnlocked.value) {
-    openDeveloperConsole()
+    showProtectedPage()
     return
   }
   try {
@@ -122,24 +156,14 @@ async function openDeveloperEntry() {
   }
 }
 
-function openDeveloperConsole() {
-  operation.value = undefined
-  developerConsoleOpen.value = true
-}
-
-function goHome() {
-  mediaOpen.value = false
-  qrcodeOpen.value = false
-  localizationOpen.value = false
-  if (developerConsoleOpen.value) {
-    message.info('请使用开发者页面内的“返回首页”，以检查未保存修改')
-    return
-  }
-  operation.value = undefined
+function showProtectedPage() {
+  page.value = authTarget.value
+  window.scrollTo(0, 0)
 }
 
 function onDeveloperAuthenticated() {
   developerUnlocked.value = true
+  showProtectedPage()
 }
 
 function openServerManager() {
@@ -155,114 +179,101 @@ onMounted(() => {
 <template>
   <a-config-provider :theme="themeConfig">
     <div class="app-shell">
-      <div class="ambient ambient-one" aria-hidden="true"></div>
-      <div class="ambient ambient-two" aria-hidden="true"></div>
-
-      <header class="topbar glass-panel">
-        <button class="brand-button" aria-label="返回首页" @click="goHome">
-          <span class="brand-mark"><RocketOutlined /></span>
-          <span><strong>Zero DevOps</strong><small>简单好用的工作工具箱</small></span>
+      <aside class="rail">
+        <button class="wordmark" @click="navigate('home')">
+          <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="currentColor" rx="9"/><path d="M8 9H24L9 23H24M8 16H24" stroke="white" stroke-width="3" fill="none"/></svg>
+          Zero DevOps
         </button>
-        <div v-if="!mediaOpen && !qrcodeOpen && !localizationOpen" class="server-control">
-          <span class="connection-dot" :class="{ online: selectedServer }" aria-hidden="true"></span>
-          <div><small>{{ selectedServer ? '网站发布服务器' : '网站发布设置' }}</small><strong>{{ serverLabel }}</strong></div>
-          <a-button type="text" :loading="loadingServers" @click="openServerManager">
-            <CloudServerOutlined />{{ selectedServer ? '切换' : '管理服务器' }}
-          </a-button>
-        </div>
-      </header>
-
-      <main id="main-content">
-        <MediaTranscriber v-if="mediaOpen" @back="mediaOpen = false" />
-        <QrcodePreview v-else-if="qrcodeOpen" @back="qrcodeOpen = false" />
-        <LocalizationTool v-else-if="localizationOpen" @back="localizationOpen = false" />
-        <DeveloperConsole
-          v-else-if="developerConsoleOpen"
-          :server="selectedServer"
-          @back="developerConsoleOpen = false"
-          @connect="openServerManager"
-          @disconnect="disconnect"
-        />
-
-        <DeployWizard
-          v-else-if="operation && selectedServer"
-          :key="`${selectedServer.id}-${operation}`"
-          :mode="operation"
-          :server="selectedServer"
-          @back="operation = undefined"
-          @finished="operation = undefined"
-        />
-
-        <section v-else class="home-view" aria-labelledby="home-title">
-          <div class="hero-copy">
-            <span class="eyebrow"><SafetyCertificateOutlined /> 简单操作 · 安心使用</span>
-            <h1 id="home-title">今天想完成什么？</h1>
-            <p>按用途找到工具，跟着页面提示完成。不懂技术也能轻松上手。</p>
+        <nav aria-label="主要功能">
+          <section v-for="group in groups" :key="group.name">
+            <small>{{ group.name }}</small>
+            <button v-for="item in group.items" :key="item.key" :aria-current="page === item.key ? 'page' : undefined" @click="navigate(item.key)">
+              <component :is="item.icon" />{{ item.key === 'dev' && developerUnlocked ? '开发者工作台' : item.title }}
+            </button>
+          </section>
+        </nav>
+        <footer><SafetyCertificateOutlined /> 本地凭据加密保存</footer>
+      </aside>
+      <div class="desk">
+        <header class="command-bar">
+          <span>Zero DevOps　/　<b>{{ page === 'dev' ? '开发者工作台' : current?.title }}</b><template v-if="wizard?.title">　/　{{ wizard.title }}</template></span>
+          <div class="bar-actions">
+          <button class="theme-switch" :title="dark ? '切换到亮色' : '切换到暗色'" :aria-label="dark ? '切换到亮色' : '切换到暗色'" @click="toggleTheme">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <g v-if="dark"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+              <path v-else d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>
+            </svg>
+          </button>
+          <div class="server-actions" v-if="!wizard?.title && page !== 'dev'">
+            <button class="server-switch" @click="openServerManager"><i :class="{ live: selectedServer }"></i>{{ loadingServers ? '读取中…' : serverLabel }} <CloudServerOutlined />管理服务器</button>
+            <a-button v-if="selectedServer" type="text" @click="disconnect">断开</a-button>
           </div>
-          <section class="home-category" aria-labelledby="file-tools-title">
-            <div class="category-heading"><div><h2 id="file-tools-title">音视频与文字</h2><p>处理录音、视频，整理可以直接使用的文字。</p></div><span class="category-note">在本机使用</span></div>
-            <div class="action-grid file-tools-grid">
-              <button class="action-card update-card" @click="mediaOpen = true">
-                <span class="action-icon"><AudioOutlined /></span>
-                <span class="action-copy"><small>录音 / 视频 → 文字</small><strong>音视频转文字</strong><span>选择文件，边识别边看文字，完成后复制或下载。</span></span>
-                <span class="action-arrow" aria-hidden="true">→</span>
+          </div>
+        </header>
+        <main id="main-content">
+          <MediaTranscriber v-if="page === 'media'" />
+          <QrcodePreview v-else-if="page === 'qr'" :dark="dark" />
+          <LocalizationTool v-else-if="page === 'locale'" />
+          <section v-else-if="page === 'analysis'">
+            <header class="workspace-heading">
+              <div><h1>前端源码分析</h1><p>在本机扫描项目，查看页面、路由与接口的关联及变更影响。</p></div>
+            </header>
+            <AnalysisWorkspace />
+          </section>
+          <DeveloperConsole v-else-if="page === 'dev'" ref="developer" :server="selectedServer"
+            @connect="openServerManager" @disconnect="disconnect" />
+          <WebsiteManager v-else-if="page === 'sites' && selectedServer" ref="wizard" :key="selectedServer.id" :server="selectedServer" />
+          <section v-else class="overview">
+            <h1>工作台</h1>
+            <div class="launch">
+              <div>
+                <span class="overline"><DatabaseOutlined /> 网站发布</span>
+                <h2>部署前端项目</h2>
+                <p>连接服务器，查看网站列表、新建或更新网站。</p>
+                <div class="launch-actions">
+                  <a-button v-for="item in release" :key="item.key" :type="item.key === 'sites' ? 'primary' : 'default'" @click="navigate(item.key)">
+                    <component :is="item.icon" /> {{ item.title }}
+                  </a-button>
+                </div>
+              </div>
+              <svg viewBox="0 0 320 220" aria-hidden="true">
+                <defs>
+                  <linearGradient id="plate" x2="1" y2="1"><stop stop-color="#91d6ff"/><stop offset="1" stop-color="#3649b7"/></linearGradient>
+                  <g id="layer" stroke-linejoin="round">
+                    <path d="M58 60v14l102 50 102-50V60" fill="#243984"/>
+                    <path d="M58 60l102-50 102 50-102 50z" fill="url(#plate)"/>
+                    <path d="M160 110v14M80 78l19 9m7 3 5 2" stroke-width="2"/>
+                  </g>
+                </defs>
+                <g fill="none" stroke="#78aeff"><path d="M96 170l-57 28H6M230 80l53-26h30M85 92L32 66H4M235 154l44 22h36" stroke-dasharray="4 4"/>
+                  <use href="#layer" y="82"/><use href="#layer" y="46" stroke="#a4cbff"/><use href="#layer" y="10" stroke="#d8f4ff"/>
+                  <path d="M141 60l-22 10 22 11m38-21 22 10-22 11m-6-29-26 36" stroke="#fff" stroke-width="5"/>
+                </g>
+              </svg>
+            </div>
+            <h2>本地工具</h2>
+            <div class="tool-grid">
+              <button v-for="tool in tools" :key="tool.key" @click="navigate(tool.key)">
+                <component :is="tool.icon" /><ArrowRightOutlined />
+                <strong>{{ tool.title }}</strong><span>{{ tool.hint }}</span>
               </button>
             </div>
+            <button class="developer-shortcut" @click="navigate('dev')"><CodeOutlined /><span><strong>开发者工作台</strong>管理网站配置、反向代理与服务重载</span><ArrowRightOutlined /></button>
           </section>
-          <section class="home-category" aria-labelledby="page-tools-title">
-            <div class="category-heading"><div><h2 id="page-tools-title">页面工具</h2><p>生成二维码，实时调整样式和预览效果。</p></div><span class="category-note">在本机使用</span></div>
-            <div class="action-grid file-tools-grid">
-                            <button class="action-card update-card" @click="localizationOpen = true">
-                <span class="action-icon"><CodeOutlined /></span>
-                <span class="action-copy"><small>JSON ↔ Excel / CSV</small><strong>多语言导入导出</strong><span>扫描语言目录，勾选导出表格，导入后复制嵌套或平铺 JSON。</span></span>
-                <span class="action-arrow" aria-hidden="true">→</span>
-              </button>
-              <button class="action-card update-card" @click="qrcodeOpen = true">
-                <span class="action-icon"><QrcodeOutlined /></span>
-                <span class="action-copy"><small>文字 / 链接 → 二维码</small><strong>二维码预览</strong><span>调整颜色、尺寸和纠错等级，添加文字标签或图片。</span></span>
-                <span class="action-arrow" aria-hidden="true">→</span>
-              </button>
-            </div>
-          </section>
-          <section class="home-category" aria-labelledby="website-tools-title">
-            <div class="category-heading"><div><h2 id="website-tools-title">网站发布</h2><p>把准备好的网站文件发布到服务器，或更新已有网站。</p></div><span class="category-note">需要网站服务器</span></div>
-            <div class="action-grid">
-              <button class="action-card create-card" @click="start('create')">
-                <span class="action-icon"><PlusOutlined /></span>
-                <span class="action-copy"><small>第一次发布</small><strong>新建网站</strong><span>选择一个参考网站，再上传文件。配置由系统完成。</span></span>
-                <span class="action-arrow" aria-hidden="true">→</span>
-              </button>
-              <button class="action-card update-card" @click="start('replace')">
-                <span class="action-icon"><SyncOutlined /></span>
-                <span class="action-copy"><small>已有网站换内容</small><strong>更新网站</strong><span>选择要更新的网站，上传新的文件即可。</span></span>
-                <span class="action-arrow" aria-hidden="true">→</span>
-              </button>
-            </div>
-          </section>
-          <p class="home-guidance">不知道从哪开始？点击你想完成的事情，页面会一步步带你操作。</p>
-        </section>
-      </main>
-
-      <footer class="app-footer">
-        <span>ZERO DEVOPS SHELL</span>
-        <div class="footer-actions">
-          <button class="developer-entry-button" @click="openDeveloperEntry"><CodeOutlined />{{ developerUnlocked ? '开发者配置' : '开发者模式' }}</button>
-          <button v-if="selectedServer && !developerConsoleOpen" @click="disconnect">断开当前连接</button>
-          <span v-else-if="developerConsoleOpen">开发者配置页面</span>
-          <span v-else>本地凭据加密保存</span>
-        </div>
-      </footer>
-
+        </main>
+      </div>
       <ServerManager
         v-model:open="serverManagerOpen"
         :servers="servers"
         :connected-id="selectedServer?.id"
         @connected="onConnected"
+        @updated="onServerUpdated"
         @servers-changed="loadServers"
       />
       <DeveloperAuth
         v-model:open="developerAuthOpen"
         :configured="developerConfigured"
+        :analysis="authTarget === 'analysis'"
         @authenticated="onDeveloperAuthenticated"
       />
     </div>

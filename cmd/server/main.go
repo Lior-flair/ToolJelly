@@ -53,6 +53,7 @@ func run() error {
 	defer manager.Close()
 
 	app := api.New(store, cipher, manager)
+	app.DataDir = cfg.DataDir
 	dist, err := fs.Sub(frontend.Files, "dist")
 	if err != nil {
 		return fmt.Errorf("无法读取内嵌界面资源：%w", err)

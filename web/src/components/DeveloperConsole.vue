@@ -1,14 +1,12 @@
 <script setup lang="ts">
+import FieldHint from './FieldHint.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import {
-  ApiOutlined,
-  ArrowLeftOutlined,
+  ApiOutlined, SearchOutlined, GlobalOutlined,
   CheckCircleFilled,
   CheckOutlined,
   CloudServerOutlined,
-  CodeOutlined,
-  DatabaseOutlined,
   DisconnectOutlined,
   FileTextOutlined,
   PlusOutlined,
@@ -18,7 +16,6 @@ import {
 } from '@ant-design/icons-vue'
 import { api, messageOf } from '../api'
 import NginxCodeEditor from './NginxCodeEditor.vue'
-import AnalysisWorkspace from './analysis/AnalysisWorkspace.vue'
 import type { NginxBlock, NginxConfigFile, ProxyLocation, Server } from '../types'
 
 type ProxyDraft = {
@@ -34,14 +31,22 @@ type ProxyDraft = {
 }
 
 const props = defineProps<{ server?: Server }>()
-const emit = defineEmits<{ back: []; connect: []; disconnect: [] }>()
+const emit = defineEmits<{ connect: []; disconnect: [] }>()
 
-const activeTab = ref('analysis')
+const sections = [
+  { key: 'services', title: '网站配置', icon: GlobalOutlined },
+  { key: 'proxy', title: '反向代理', icon: ApiOutlined },
+  { key: 'sources', title: '配置文件', icon: FileTextOutlined },
+] as const
+const activeTab = ref<typeof sections[number]['key']>('services')
+const serviceQuery = ref('')
+const fileQuery = ref('')
 const services = ref<NginxBlock[]>([])
 const files = ref<NginxConfigFile[]>([])
 const selectedServiceKey = ref('')
 const selectedFilePath = ref('')
 const loading = ref(false)
+let loadSequence = 0
 const savingServer = ref(false)
 const savingProxyKey = ref('')
 const savingFile = ref(false)
@@ -57,6 +62,9 @@ const fileDraft = ref('')
 const fileOriginal = ref('')
 let proxySequence = 0
 
+const visibleServices = computed(() => services.value.filter(site =>
+  [serviceName(site), site.listenPort, site.rootPath].join(' ').toLowerCase().includes(serviceQuery.value.trim().toLowerCase())))
+const visibleFiles = computed(() => files.value.filter(file => file.path.toLowerCase().includes(fileQuery.value.trim().toLowerCase())))
 const selectedService = computed(() => services.value.find(service => serviceKey(service) === selectedServiceKey.value))
 const selectedFile = computed(() => files.value.find(file => file.path === selectedFilePath.value))
 const serverDirty = computed(() => !!selectedService.value && serverDraft.value !== serverOriginal.value)
@@ -120,7 +128,9 @@ function syncFileEditor() {
 }
 
 async function loadConfiguration() {
+  const request = ++loadSequence
   if (!props.server) {
+    loading.value = false
     services.value = []
     files.value = []
     selectedServiceKey.value = ''
@@ -135,8 +145,9 @@ async function loadConfiguration() {
       api.get(`/servers/${props.server.id}/nginx`),
       api.get(`/servers/${props.server.id}/nginx/files`),
     ])
-    services.value = serviceResponse.data
-    files.value = fileResponse.data
+    if (request !== loadSequence) return
+    services.value = serviceResponse.data ?? []
+    files.value = fileResponse.data ?? []
     if (!services.value.some(service => serviceKey(service) === selectedServiceKey.value)) {
       selectedServiceKey.value = services.value[0] ? serviceKey(services.value[0]) : ''
     }
@@ -146,15 +157,20 @@ async function loadConfiguration() {
     syncServiceEditors()
     syncFileEditor()
   } catch (error) {
+    if (request !== loadSequence) return
     message.error(`读取 Nginx 配置失败：${messageOf(error)}`)
   } finally {
-    loading.value = false
+    if (request === loadSequence) loading.value = false
   }
 }
 
 watch(() => props.server?.id, () => {
+  services.value = []
+  files.value = []
   selectedServiceKey.value = ''
   selectedFilePath.value = ''
+  syncServiceEditors()
+  syncFileEditor()
   clearCheck()
   loadConfiguration()
 })
@@ -181,13 +197,6 @@ function chooseFile(file: NginxConfigFile) {
   syncFileEditor()
 }
 
-function goBack() {
-  if (hasAnyDirty.value) {
-    message.warning('还有未保存的配置，请先保存或重置')
-    return
-  }
-  emit('back')
-}
 
 function addProxy() {
   let suffix = 1
@@ -334,7 +343,7 @@ async function checkConfiguration() {
 }
 
 async function reloadConfiguration() {
-  if (!props.server || !checkToken.value) return
+  if (!props.server || !checkToken.value || hasAnyDirty.value) return
   reloading.value = true
   try {
     await api.post(`/servers/${props.server.id}/nginx/reload`, { token: checkToken.value })
@@ -348,91 +357,92 @@ async function reloadConfiguration() {
     reloading.value = false
   }
 }
+const pending = computed(() => !!savingProxyKey.value || savingFile.value || savingServer.value || checking.value || reloading.value)
+const modified = computed(() => serverDirty.value ? 'services' : proxiesDirty.value ? 'proxy' : fileDirty.value ? 'sources' : '')
+watch(hasAnyDirty, dirty => { if (dirty) clearCheck() })
+watch(() => props.server?.id, () => { serviceQuery.value = ''; fileQuery.value = '' })
+defineExpose({ dirty: hasAnyDirty, pending })
 </script>
 
 <template>
   <section class="developer-page" aria-labelledby="developer-page-title">
-    <header class="developer-page-header glass-panel">
-      <button class="back-link developer-back" @click="goBack"><ArrowLeftOutlined />返回首页</button>
-      <div class="developer-page-title"><span><CodeOutlined /></span><div><small>DEVELOPER WORKSPACE</small><h1 id="developer-page-title">开发者工作台</h1><p>{{ server ? (server.name || server.ip) : '接口分析无需连接服务器，Nginx 功能按需连接' }}</p></div></div>
-      <div class="developer-top-actions">
-        <span class="developer-server-status" :class="{ online: !!server }"><i></i>{{ server ? `${server.username}@${server.ip}` : '尚未连接服务器' }}</span>
-        <a-button v-if="!server" type="primary" @click="emit('connect')"><CloudServerOutlined />连接服务器</a-button>
-        <template v-else>
-          <a-button @click="emit('connect')"><CloudServerOutlined />切换服务器</a-button>
-          <a-button danger @click="emit('disconnect')"><DisconnectOutlined />断开</a-button>
-          <span v-if="checkState !== 'idle'" class="check-status" :class="checkState"><CheckCircleFilled v-if="checkState === 'success'" />{{ checkState === 'success' ? '检查通过' : '检查失败' }}</span>
-          <a-button :disabled="hasAnyDirty" :loading="checking" @click="checkConfiguration"><CheckOutlined />检查配置</a-button>
-          <a-button type="primary" :disabled="!checkToken" :loading="reloading" @click="reloadConfiguration"><ReloadOutlined />重载配置</a-button>
-        </template>
+    <header class="workspace-heading">
+      <div><h1 id="developer-page-title">开发者工作台</h1>
+        <p>{{ server ? (server.name || server.ip) + ' · ' + services.length + ' 个网站 · ' + files.length + ' 份配置文件' : '连接服务器后管理网站配置和反向代理。' }}</p>
+      </div>
+      <div v-if="server" class="developer-top-actions">
+        <a-button :disabled="hasAnyDirty || pending" @click="emit('connect')"><CloudServerOutlined /> 切换服务器</a-button>
+        <a-button :disabled="hasAnyDirty || pending" @click="emit('disconnect')"><DisconnectOutlined /> 断开</a-button>
       </div>
     </header>
-
+    <div v-if="!server" class="dev-welcome glass-panel">
+      <CloudServerOutlined /><h2>连接网站服务器</h2>
+      <p>编辑网站配置、管理代理规则，或查看完整配置文件。</p>
+      <a-button type="primary" size="large" @click="emit('connect')">选择服务器</a-button>
+    </div>
+    <template v-else>
+    <div class="dev-command">
+      <div class="dev-segments" role="group" aria-label="配置类型">
+        <button v-for="section in sections" :key="section.key" :aria-pressed="activeTab === section.key"
+          :disabled="pending || (!!modified && modified !== section.key)" @click="activeTab = section.key">
+          <component :is="section.icon" />{{ section.title }}
+        </button>
+      </div>
+      <div class="dev-tools">
+        <span v-if="hasAnyDirty" class="unsaved-label">有未保存修改</span>
+        <span v-else-if="checkState === 'success'"><CheckCircleFilled /> 检查通过</span>
+        <a-button :disabled="hasAnyDirty || pending || loading" :loading="checking" @click="checkConfiguration"><CheckOutlined />检查配置</a-button>
+        <a-button type="primary" :disabled="hasAnyDirty || !checkToken || pending" :loading="reloading" @click="reloadConfiguration"><ReloadOutlined />重载配置</a-button>
+      </div>
+    </div>
     <a-alert v-if="checkOutput" class="nginx-check-output" :type="checkState === 'error' ? 'error' : 'success'" show-icon :message="checkState === 'success' ? 'nginx -t 检查通过，可安全重载' : 'nginx -t 检查失败，已禁止重载'" :description="checkOutput" />
 
-    <a-tabs v-model:active-key="activeTab" class="developer-tabs developer-page-tabs">
-      <a-tab-pane key="analysis">
-        <template #tab><span><DatabaseOutlined />接口影响分析</span></template>
-        <AnalysisWorkspace />
-      </a-tab-pane>
-      <a-tab-pane key="services">
-        <template #tab><span><ApiOutlined />Nginx 服务列表</span></template>
-        <div v-if="!server" class="developer-connect-empty glass-panel">
-          <span><CloudServerOutlined /></span><h2>连接服务器后管理 Nginx</h2><p>接口分析等本地开发工具无需连接；只有读取或修改服务器配置时才需要连接。</p><a-button type="primary" size="large" @click="emit('connect')"><CloudServerOutlined />连接服务器</a-button>
-        </div>
-        <a-skeleton v-else-if="loading" active :paragraph="{ rows: 10 }" />
-        <div v-else class="developer-split service-workspace">
+    <a-skeleton v-if="loading" active :paragraph="{rows: 8}" />
+    <div v-else-if="activeTab !== 'sources'" class="developer-split service-workspace">
           <aside class="developer-list" aria-label="Nginx 服务">
-            <button v-for="service in services" :key="serviceKey(service)" :class="{ active: selectedServiceKey === serviceKey(service) }" @click="chooseService(service)">
+            <a-input v-model:value="serviceQuery" placeholder="搜索网站或端口" allow-clear><template #prefix><SearchOutlined /></template></a-input>
+            <button v-for="service in visibleServices" :key="serviceKey(service)" :class="{ active: selectedServiceKey === serviceKey(service) }" @click="chooseService(service)">
               <span><strong>{{ serviceName(service) }}</strong><i>:{{ service.listenPort }}</i></span><small>{{ service.rootPath || '未配置 root' }}</small>
             </button>
-            <a-empty v-if="!services.length" description="没有发现 server 配置" />
+            <a-empty v-if="!visibleServices.length" description="没有匹配的网站" />
           </aside>
 
           <main v-if="selectedService" class="server-detail">
             <header class="server-detail-header">
-              <div><span class="detail-icon"><ApiOutlined /></span><span><small>NGINX SERVER</small><strong>{{ serviceName(selectedService) }}</strong></span></div>
+              <div><span class="detail-icon"><ApiOutlined /></span><span><small>当前网站</small><strong>{{ serviceName(selectedService) }}</strong></span></div>
               <div class="server-badges"><span>端口 {{ selectedService.listenPort }}</span><span :class="{ active: proxyDrafts.length }">{{ proxyDrafts.length }} 条代理</span></div>
             </header>
-            <dl class="server-metadata"><div><dt>配置文件</dt><dd>{{ selectedService.file }}</dd></div><div><dt>网站目录</dt><dd>{{ selectedService.rootPath || '未配置' }}</dd></div><div><dt>Server 索引</dt><dd>#{{ selectedService.index }}</dd></div></dl>
+            <dl class="server-metadata"><div><dt>配置文件</dt><dd>{{ selectedService.file }}</dd></div><div><dt>网站目录<FieldHint text="Nginx root" /></dt><dd>{{ selectedService.rootPath || '未配置' }}</dd></div><div><dt>网站序号<FieldHint text="Server 配置块索引" /></dt><dd>#{{ selectedService.index }}</dd></div></dl>
 
-            <section class="proxy-manager">
-              <header class="section-toolbar"><div><strong>API 反向代理</strong><small>每条代理均可编辑完整 location 配置</small></div><a-button @click="addProxy"><PlusOutlined />新增代理</a-button></header>
+            <section v-if="activeTab === 'proxy'" class="proxy-manager">
+              <header class="section-toolbar"><div><strong>代理规则</strong><small>设置路径与目标地址，按需展开完整配置</small></div><a-button @click="addProxy"><PlusOutlined />新增代理</a-button></header>
               <div v-if="proxyDrafts.length" class="proxy-list">
                 <article v-for="(proxy, index) in proxyDrafts" :key="proxy.key" class="proxy-card">
                   <header><strong>代理 {{ index + 1 }}</strong><span v-if="proxyDirty(proxy)" class="unsaved-label">有修改</span><a-button size="small" :disabled="!proxyDirty(proxy) || savingProxyKey === proxy.key" @click="resetProxy(proxy)"><UndoOutlined />{{ proxy.isNew ? '移除' : '重置' }}</a-button><a-button type="primary" size="small" :disabled="!proxyValid(proxy) || !proxyDirty(proxy) || serverDirty || fileDirty" :loading="savingProxyKey === proxy.key" @click="saveProxy(proxy)"><SaveOutlined />保存</a-button></header>
-                  <div class="proxy-fields"><label><span>匹配路径</span><a-input :value="proxy.location" @update:value="updateProxyLocation(proxy, $event)" /></label><label><span>代理目标</span><a-input :value="proxy.upstream" @update:value="updateProxyTarget(proxy, $event)" /></label></div>
-                  <NginxCodeEditor :model-value="proxy.content" :aria-label="`代理 ${index + 1} 完整配置`" min-height="180px" @update:model-value="value => updateProxyContent(proxy, value)" />
+                  <div class="proxy-fields"><label><span>匹配路径<FieldHint text="Nginx location" /></span><a-input :value="proxy.location" @update:value="updateProxyLocation(proxy, $event)" /></label><label><span>代理目标<FieldHint text="Nginx proxy_pass" /></span><a-input :value="proxy.upstream" @update:value="updateProxyTarget(proxy, $event)" /></label></div>
+                  <details class="proxy-code"><summary>完整配置</summary><NginxCodeEditor :model-value="proxy.content" :aria-label="`代理 ${index + 1} 完整配置`" min-height="180px" @update:model-value="value => updateProxyContent(proxy, value)" /></details>
                 </article>
               </div>
               <a-empty v-else description="尚未配置反向代理，可新增多条 API 代理" />
             </section>
 
-            <section class="server-editor-section">
-              <header class="section-toolbar"><div><strong>当前 server 完整配置</strong><small>可修改任意 server 指令</small></div><span v-if="serverDirty" class="unsaved-label">有修改</span><a-button :disabled="!serverDirty || savingServer" @click="serverDraft = serverOriginal"><UndoOutlined />重置</a-button><a-button type="primary" :disabled="!serverDirty || proxiesDirty || fileDirty" :loading="savingServer" @click="saveServer"><SaveOutlined />保存</a-button></header>
+            <section v-else class="server-editor-section">
+              <header class="section-toolbar"><div><strong>网站配置<FieldHint text="当前 Nginx server 配置块" /></strong><small>保存后请检查并重载配置</small></div><span v-if="serverDirty" class="unsaved-label">有修改</span><a-button :disabled="!serverDirty || savingServer" @click="serverDraft = serverOriginal"><UndoOutlined />重置</a-button><a-button type="primary" :disabled="!serverDirty || proxiesDirty || fileDirty" :loading="savingServer" @click="saveServer"><SaveOutlined />保存</a-button></header>
               <NginxCodeEditor v-model="serverDraft" aria-label="当前 server 完整配置" min-height="440px" />
             </section>
           </main>
         </div>
-      </a-tab-pane>
-
-      <a-tab-pane key="sources">
-        <template #tab><span><FileTextOutlined />配置文件列表</span></template>
-        <div v-if="!server" class="developer-connect-empty glass-panel">
-          <span><CloudServerOutlined /></span><h2>连接服务器后读取配置文件</h2><p>连接成功后会在当前页面加载服务器上的 Nginx 配置，不会跳回首页。</p><a-button type="primary" size="large" @click="emit('connect')"><CloudServerOutlined />连接服务器</a-button>
-        </div>
-        <a-skeleton v-else-if="loading" active :paragraph="{ rows: 10 }" />
-        <div v-else class="developer-split source-workspace">
+    <div v-else class="developer-split source-workspace">
           <aside class="developer-list source-list" aria-label="Nginx 配置文件">
-            <button v-for="file in files" :key="file.path" :class="{ active: selectedFilePath === file.path }" :title="file.path" @click="chooseFile(file)"><FileTextOutlined /><span>{{ file.path }}</span></button>
-            <a-empty v-if="!files.length" description="没有发现活动配置文件" />
+            <a-input v-model:value="fileQuery" placeholder="搜索文件路径" allow-clear><template #prefix><SearchOutlined /></template></a-input>
+            <button v-for="file in visibleFiles" :key="file.path" :class="{ active: selectedFilePath === file.path }" :title="file.path" @click="chooseFile(file)"><FileTextOutlined /><span><strong>{{ file.path.split('/').pop() }}</strong><small>{{ file.path }}</small></span></button>
+            <a-empty v-if="!visibleFiles.length" description="没有匹配的配置文件" />
           </aside>
           <main v-if="selectedFile" class="source-editor">
             <header class="source-toolbar"><div><small>当前配置文件</small><strong :title="selectedFile.path">{{ selectedFile.path }}</strong></div><span v-if="fileDirty" class="unsaved-label">有修改</span><a-button :disabled="!fileDirty || savingFile" @click="fileDraft = fileOriginal"><UndoOutlined />重置</a-button><a-button type="primary" :disabled="!fileDirty || serverDirty || proxiesDirty" :loading="savingFile" @click="saveFile"><SaveOutlined />保存</a-button></header>
-            <NginxCodeEditor v-model="fileDraft" aria-label="Nginx 配置文件源码" min-height="680px" />
+            <NginxCodeEditor v-model="fileDraft" aria-label="Nginx 配置文件源码" min-height="min(600px, 58vh)" />
           </main>
         </div>
-      </a-tab-pane>
-    </a-tabs>
+    </template>
   </section>
 </template>

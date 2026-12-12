@@ -37,8 +37,11 @@ func mediaDependencies() (string, []string) {
 }
 
 func (a *API) mediaStatus(c *gin.Context) {
-	_, missing := mediaDependencies()
-	c.JSON(http.StatusOK, gin.H{"ready": len(missing) == 0, "missing": missing, "maxBytes": maxMediaBytes})
+	_, missing, directory := a.mediaRuntime()
+	a.mediaEnv.Lock()
+	install := a.mediaEnv.state
+	a.mediaEnv.Unlock()
+	c.JSON(http.StatusOK, gin.H{"ready": len(missing) == 0, "missing": missing, "maxBytes": maxMediaBytes, "directory": directory, "install": install, "canInstall": a.canInstallMedia()})
 }
 
 func (a *API) transcribeMedia(c *gin.Context) {
@@ -53,9 +56,9 @@ func (a *API) transcribeMedia(c *gin.Context) {
 			a.transcriptionMu.Unlock()
 		}
 	}()
-	whisper, missing := mediaDependencies()
+	whisper, missing, _ := a.mediaRuntime()
 	if len(missing) != 0 {
-		fail(c, http.StatusServiceUnavailable, "请先安装 "+strings.Join(missing, "、")+"，加入 PATH 后重启应用")
+		fail(c, http.StatusServiceUnavailable, "请先安装 "+strings.Join(missing, "、")+"，或在本地环境中添加本机环境")
 		return
 	}
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxMediaBytes+1024*1024)
@@ -131,7 +134,7 @@ func (a *API) transcribeMedia(c *gin.Context) {
 		args = append(args, "--language", language)
 	}
 	command := exec.CommandContext(ctx, whisper, args...)
-	command.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1")
+	command.Env = mediaCommandEnv(whisper)
 	configureHiddenProcess(command)
 	configureProcessCancellation(command)
 	command.Stdout = io.Discard

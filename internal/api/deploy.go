@@ -40,17 +40,48 @@ type deploymentSuggestionInput struct {
 
 var siteNameRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]{1,31}$`)
 
+const defaultSiteParent = "/var/www"
+const defaultSiteTemplate = `server {
+    listen 8080;
+    server_name _;
+    root /var/www/site;
+    index index.html;
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}
+`
+
+var defaultSiteRootRE = regexp.MustCompile("^" + defaultSiteParent + "/[a-z][a-z0-9-]{1,31}(-[0-9a-f]{4})?$")
+
+func (input deploymentSuggestionInput) base() (string, int, error) {
+	if input.ReferencePort == 0 && input.ReferenceRoot == "" {
+		// selectDeploymentPort starts at reference + 1.
+		return defaultSiteParent, 8079, nil
+	}
+	parent := path.Dir(strings.TrimRight(input.ReferenceRoot, "/"))
+	if input.ReferencePort < 1 || input.ReferencePort > 65535 || !safeRoot(input.ReferenceRoot) || parent == "/" || parent == "." {
+		return "", 0, errors.New("参考网站的端口或目录无效，请重新选择或直接新建")
+	}
+	return parent, input.ReferencePort, nil
+}
+
 func (a *API) suggestDeployment(c *gin.Context) {
 	id, ok := idParam(c)
 	if !ok {
 		return
 	}
 	var input deploymentSuggestionInput
-	if err := c.ShouldBindJSON(&input); err != nil || input.ReferencePort < 1 || input.ReferencePort > 65535 || !safeRoot(input.ReferenceRoot) || !siteNameRE.MatchString(input.SiteName) {
-		fail(c, http.StatusBadRequest, "select a reference website and enter a 2-32 character English site name")
+	if err := c.ShouldBindJSON(&input); err != nil || !siteNameRE.MatchString(input.SiteName) {
+		fail(c, http.StatusBadRequest, "请输入 2–32 位网站英文名称")
 		return
 	}
 
+	parent, reference, err := input.base()
+	if err != nil {
+		fail(c, http.StatusBadRequest, err.Error())
+		return
+	}
 	if input.Port != nil && (*input.Port < 1 || *input.Port > 65535) {
 		fail(c, http.StatusBadRequest, "端口需为 1–65535 的整数")
 		return
@@ -69,7 +100,7 @@ func (a *API) suggestDeployment(c *gin.Context) {
 	}
 
 	firewallKind, firewallEnabled := a.remoteFirewallState(id)
-	port, portErr := selectDeploymentPort(input.ReferencePort, input.Port, used, func(candidate int) bool {
+	port, portErr := selectDeploymentPort(reference, input.Port, used, func(candidate int) bool {
 		return !firewallEnabled || a.remoteFirewallAllows(id, firewallKind, candidate)
 	})
 	if portErr != nil {
@@ -78,11 +109,6 @@ func (a *API) suggestDeployment(c *gin.Context) {
 	}
 	portAllowed := true
 
-	parent := path.Dir(strings.TrimRight(input.ReferenceRoot, "/"))
-	if parent == "." || parent == "/" {
-		fail(c, http.StatusBadRequest, "the reference website root must have a reusable parent directory")
-		return
-	}
 	baseName := strings.ToLower(input.SiteName)
 	root := path.Join(parent, baseName)
 	renamed := false
@@ -197,21 +223,28 @@ func (a *API) deploy(c *gin.Context) {
 		found := false
 		for _, file := range files {
 			for _, block := range nginx.Parse(file.Path, file.Content) {
-				if block.File == serviceFile && block.Index == serviceIndex && safeRoot(block.RootPath) {
+				if block.File == serviceFile && block.Index == serviceIndex && safeRoot(block.RootPath) && path.Clean(block.RootPath) != "/" && block.RootPath == root && block.ListenPort == port {
 					root, port, found = block.RootPath, block.ListenPort, true
 					break
 				}
 			}
 		}
 		if !found {
-			fail(c, http.StatusConflict, "the selected Nginx service no longer exists or has no deployable root")
+			fail(c, http.StatusConflict, "网站已变化或目录不可更新，请刷新网站列表后重试")
 			return
 		}
 	}
 	if mode == "create" {
 		templateFile := c.PostForm("templateFile")
 		templateIndex, indexErr := strconv.Atoi(c.PostForm("templateIndex"))
-		if templateFile == "" || templateIndex < 0 || indexErr != nil {
+		useDefault := c.PostForm("defaultTemplate") == "true"
+		if useDefault {
+			if templateFile != "" || c.PostForm("templateIndex") != "" || !defaultSiteRootRE.MatchString(root) {
+				fail(c, http.StatusBadRequest, "默认网站目录或配置无效")
+				return
+			}
+			template = &nginx.ServerBlock{Raw: defaultSiteTemplate}
+		} else if templateFile == "" || templateIndex < 0 || indexErr != nil {
 			fail(c, http.StatusBadRequest, "an existing Nginx website must be selected as the template")
 			return
 		}
@@ -222,25 +255,28 @@ func (a *API) deploy(c *gin.Context) {
 		}
 		for _, file := range files {
 			for _, block := range nginx.Parse(file.Path, file.Content) {
-				if block.File == templateFile && block.Index == templateIndex && safeRoot(block.RootPath) {
+				if block.ListenPort == port || (block.RootPath != "" && path.Clean(block.RootPath) == path.Clean(root)) {
+					fail(c, http.StatusConflict, "端口或网站目录已被使用，请重新检查")
+					return
+				}
+				if !useDefault && block.File == templateFile && block.Index == templateIndex && safeRoot(block.RootPath) {
 					copy := block
 					template = &copy
-					break
 				}
 			}
 		}
 		if template == nil {
-			fail(c, http.StatusConflict, "the selected template website no longer exists")
+			fail(c, http.StatusConflict, "参考网站已不存在，请刷新网站列表后重试")
 			return
 		}
 		configCandidates = deploymentConfigCandidates(template.File, files, port)
 		if len(configCandidates) == 0 {
-			fail(c, http.StatusConflict, "no active wildcard Nginx include directory was found for the new website configuration")
+			fail(c, http.StatusConflict, "未找到可加载新网站配置的目录，请检查网站配置的 include 规则")
 			return
 		}
 		check, _ := a.SSH.Run(id, fmt.Sprintf(`nginx -T 2>/dev/null | grep -Eq '^[[:space:]]*listen[[:space:]]+%d([[:space:];]|$)' && echo used || true`, port))
 		if strings.TrimSpace(string(check)) == "used" {
-			fail(c, http.StatusConflict, "port is already configured")
+			fail(c, http.StatusConflict, "端口已被使用，请重新选择")
 			return
 		}
 	}
@@ -292,7 +328,12 @@ func (a *API) deploy(c *gin.Context) {
 		}
 		staged.Files = artifacts
 	}
-	if output, err := a.SSH.Run(id, "mkdir -p -- "+shellQuote(root)); err != nil {
+	createRoot := "mkdir -p -- " + shellQuote(root)
+	if mode == "create" {
+		// Reserve a new directory exclusively, even if the suggestion is stale.
+		createRoot = "mkdir -p -- " + shellQuote(path.Dir(root)) + " && mkdir -- " + shellQuote(root)
+	}
+	if output, err := a.SSH.Run(id, createRoot); err != nil {
 		failStream("publish", fmt.Errorf("could not create deployment root %s: %v: %s", root, err, output))
 		return
 	}
@@ -375,6 +416,9 @@ func (a *API) deploy(c *gin.Context) {
 	publish := `set -eu
 find ` + shellQuote(root) + ` -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 cp -a ` + shellQuote(workspace) + `/. ` + shellQuote(root) + `/`
+	if mode == "create" {
+		publish = "cp -a " + shellQuote(workspace) + "/. " + shellQuote(root) + "/"
+	}
 	if output, err := a.SSH.Run(id, publish); err != nil {
 		failStream("publish", fmt.Errorf("final artifact publication failed: %v: %s", err, output))
 		return
@@ -404,8 +448,30 @@ cp -a ` + shellQuote(workspace) + `/. ` + shellQuote(root) + `/`
 
 var includeDirectiveRE = regexp.MustCompile(`(?m)\binclude\s+([^;{}]+);`)
 
+// A standalone HTTP site cannot be included inside a server, location or stream block.
+func inHTTPContext(prefix string) bool {
+	var stack []string
+	start := 0
+	for i, ch := range prefix {
+		switch ch {
+		case '{':
+			stack = append(stack, strings.TrimSpace(prefix[start:i]))
+		case '}':
+			if len(stack) == 0 {
+				return false
+			}
+			stack = stack[:len(stack)-1]
+		case ';':
+		default:
+			continue
+		}
+		start = i + 1
+	}
+	return len(stack) == 1 && stack[0] == "http"
+}
+
 func deploymentConfigCandidates(templateFile string, files []nginx.ConfigFile, port int) []string {
-	if !path.IsAbs(templateFile) || len(files) == 0 {
+	if (templateFile != "" && !path.IsAbs(templateFile)) || len(files) == 0 {
 		return nil
 	}
 	configRoot := path.Dir(files[0].Path)
@@ -414,11 +480,11 @@ func deploymentConfigCandidates(templateFile string, files []nginx.ConfigFile, p
 	seen := make(map[string]bool)
 	for _, file := range files {
 		content := stripNginxLineComments(file.Content)
-		for _, match := range includeDirectiveRE.FindAllStringSubmatch(content, -1) {
-			if len(match) < 2 {
+		for _, loc := range includeDirectiveRE.FindAllStringSubmatchIndex(content, -1) {
+			if templateFile == "" && !inHTTPContext(content[:loc[0]]) {
 				continue
 			}
-			pattern := strings.Trim(strings.TrimSpace(match[1]), `"'`)
+			pattern := strings.Trim(strings.TrimSpace(content[loc[2]:loc[3]]), `"'`)
 			if pattern == "" || strings.Contains(pattern, "$") || !strings.ContainsAny(pattern, "*?[") {
 				continue
 			}

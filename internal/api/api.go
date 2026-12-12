@@ -18,6 +18,8 @@ import (
 )
 
 type API struct {
+	DataDir          string
+	mediaEnv         mediaEnvironment
 	DB               *gorm.DB
 	Cipher           *appcrypto.Cipher
 	SSH              *sshmanager.Manager
@@ -64,6 +66,7 @@ func (a *API) Router() *gin.Engine {
 	api.POST("/localization/export", a.exportLocalization)
 	api.POST("/localization/import", a.importLocalization)
 	api.GET("/media/status", a.mediaStatus)
+	api.POST("/media/install", a.installMedia)
 	api.POST("/media/transcribe", a.transcribeMedia)
 	api.GET("/media/tasks", a.listMediaTasks)
 	api.GET("/media/tasks/:taskId", a.getMediaTask)
@@ -72,6 +75,7 @@ func (a *API) Router() *gin.Engine {
 	api.GET("/servers/export", a.exportServers)
 	api.POST("/servers", a.createServer)
 	api.POST("/servers/import", a.importServers)
+	api.PUT("/servers/:id", a.updateServer)
 	api.DELETE("/servers/:id", a.deleteServer)
 	api.POST("/servers/:id/connect", a.connectServer)
 	api.DELETE("/servers/:id/connect", a.disconnectServer)
@@ -142,15 +146,13 @@ func (a *API) Router() *gin.Engine {
 		if name == "" {
 			name = "index.html"
 		}
-		if name == "index.html" {
+		if name == "tools/qrcode/index.html" || name == "index.html" {
 			a.serveIndex(c)
 			return
 		}
 		if file, err := a.Static.Open(name); err == nil {
 			defer file.Close()
 			if info, err := file.Stat(); err == nil && !info.IsDir() {
-				// FileServer redirects nested index.html requests to directories,
-				// which must not fall back to the Vue application inside an iframe.
 				c.Status(http.StatusOK)
 				http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), file)
 				return

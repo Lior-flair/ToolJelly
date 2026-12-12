@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import {
-  ArrowLeftOutlined,
   CheckCircleFilled,
   CloudUploadOutlined,
   CodeOutlined,
@@ -14,10 +13,11 @@ import {
   GlobalOutlined,
   LoadingOutlined,
   SafetyCertificateOutlined,
-  SearchOutlined,
   SettingOutlined,
   StopOutlined,
 } from '@ant-design/icons-vue'
+import FieldHint from './FieldHint.vue'
+import { siteNameOf as serviceName, siteURL } from '../sites'
 import { api, messageOf } from '../api'
 import type { NginxBlock, Server } from '../types'
 
@@ -52,15 +52,11 @@ type DeployEvent = {
 }
 type TerminalLine = { kind: 'command' | 'stdout' | 'stderr' | 'system'; text: string }
 
-const props = defineProps<{ server: Server; mode: Mode }>()
-const emit = defineEmits<{ back: []; finished: [] }>()
+const props = defineProps<{ server: Server; mode: Mode; service?: NginxBlock }>()
+const emit = defineEmits<{ published: []; finished: [] }>()
 
 const phase = ref<Phase>('form')
-const step = ref(0)
-const services = ref<NginxBlock[]>([])
-const servicesLoading = ref(true)
-const serviceQuery = ref('')
-const selectedKey = ref('')
+watch(phase, () => window.scrollTo(0, 0), { flush: 'post' })
 const siteName = ref('')
 const files = ref<File[]>([])
 const fileInput = ref<HTMLInputElement>()
@@ -85,7 +81,7 @@ const advancedOpen = ref(false)
 const customPort = ref<number | null>(null)
 let suggestionRequest = 0
 const customPortValid = computed(() => customPort.value == null || (Number.isInteger(customPort.value) && customPort.value >= 1 && customPort.value <= 65535))
-watch([siteName, customPort, selectedKey], () => {
+watch([siteName, customPort], () => {
   suggestion.value = undefined
   suggestionRequest++
   preparing.value = false
@@ -97,14 +93,8 @@ const currentUploadId = ref('')
 const cancelling = ref(false)
 
 const isCreate = computed(() => props.mode === 'create')
-const selectedService = computed(() => services.value.find(item => serviceKey(item) === selectedKey.value))
+const selectedService = computed(() => props.service)
 const siteNameValid = computed(() => /^[A-Za-z][A-Za-z0-9-]{1,31}$/.test(siteName.value))
-const filteredServices = computed(() => {
-  const query = serviceQuery.value.trim().toLowerCase()
-  const source = [...services.value].sort((a, b) => a.listenPort - b.listenPort)
-  if (!query) return source
-  return source.filter(service => serviceSearchText(service).includes(query))
-})
 const totalSize = computed(() => files.value.reduce((sum, file) => sum + file.size, 0))
 const stageOrder = computed(() => {
   const zip = files.value.some(file => file.name.toLowerCase().endsWith('.zip'))
@@ -122,20 +112,7 @@ const stageLabels: Record<string, string> = {
 }
 const targetRoot = computed(() => isCreate.value ? suggestion.value?.root : selectedService.value?.rootPath)
 const publishedPort = computed(() => isCreate.value ? suggestion.value?.port : selectedService.value?.listenPort)
-const portDisplay = computed(() => isCreate.value
-  ? (customPort.value ?? suggestion.value?.port ?? '自动分配（配置检查后显示）')
-  : selectedService.value?.listenPort)
-const websiteURL = computed(() => {
-  const port = publishedPort.value
-  if (!port) return ''
-  const raw = selectedService.value?.raw || ''
-  const secure = port === 443 || /\blisten\b[^;]*\bssl\b/i.test(raw) || /\bssl_certificate\b/i.test(raw) || /\bssl\s+on\s*;/i.test(raw)
-  const protocol = secure ? 'https' : 'http'
-  const address = props.server.ip.trim().replace(/^\[|\]$/g, '')
-  const host = address.includes(':') ? `[${address}]` : address
-  const portSuffix = (protocol === 'http' && port === 80) || (protocol === 'https' && port === 443) ? '' : `:${port}`
-  return `${protocol}://${host}${portSuffix}/`
-})
+const websiteURL = computed(() => siteURL(props.server, publishedPort.value, selectedService.value?.raw))
 
 async function copyWebsiteURL() {
   if (!websiteURL.value) return
@@ -180,53 +157,9 @@ async function openWebsite() {
   }
 }
 
-function serviceKey(service: NginxBlock) {
-  return `${service.file}::${service.index}`
-}
-
-function serviceName(service: NginxBlock) {
-  if (service.projectTitle) return service.projectTitle
-  const name = service.rootPath.split('/').filter(Boolean).pop()
-  return name || `网站 ${service.listenPort}`
-}
-
-function serviceSearchText(service: NginxBlock) {
-  return `${serviceName(service)} ${service.rootPath} ${service.listenPort}`.toLowerCase()
-}
-
 function formatBytes(value: number) {
   if (value < 1024 * 1024) return `${Math.max(1, Math.round(value / 1024))} KB`
   return `${(value / 1024 / 1024).toFixed(1)} MB`
-}
-
-async function loadServices() {
-  servicesLoading.value = true
-  try {
-    const data: NginxBlock[] = (await api.get(`/servers/${props.server.id}/nginx`)).data
-    services.value = data.filter(block => !!block.rootPath && block.listenPort > 0)
-  } catch (error) {
-    message.error(`读取网站列表失败：${messageOf(error)}`)
-  } finally {
-    servicesLoading.value = false
-  }
-}
-
-function chooseService(service: NginxBlock) {
-  selectedKey.value = serviceKey(service)
-  suggestion.value = undefined
-}
-
-function nextStep() {
-  if (!selectedService.value) {
-    message.warning(isCreate.value ? '请先选择一个相似网站' : '请选择要更新的网站')
-    return
-  }
-  step.value = 1
-}
-
-function previousStep() {
-  suggestion.value = undefined
-  step.value = 0
 }
 
 function setFiles(list: File[]) {
@@ -250,13 +183,13 @@ function artifactPath(file: File) {
 }
 
 async function prepareSuggestion() {
-  if (!isCreate.value || !selectedService.value || !siteNameValid.value || !customPortValid.value) return undefined
+  if (!isCreate.value || !siteNameValid.value || !customPortValid.value) return undefined
   const request = ++suggestionRequest
   preparing.value = true
   try {
     const { data } = await api.post(`/servers/${props.server.id}/deploy/suggest`, {
-      referencePort: selectedService.value.listenPort,
-      referenceRoot: selectedService.value.rootPath,
+      referencePort: selectedService.value?.listenPort,
+      referenceRoot: selectedService.value?.rootPath,
       siteName: siteName.value,
       port: customPort.value ?? undefined,
     })
@@ -309,7 +242,7 @@ function updateOverall(stage: string, status: StageState, event?: DeployEvent) {
 
 async function toggleAdvanced() {
   advancedOpen.value = !advancedOpen.value
-  if (advancedOpen.value && !npmCache.value) {
+  if (sessionStorage.getItem('adminToken') && advancedOpen.value && !npmCache.value) {
     try { npmCache.value = (await api.get('/system/npm-cache')).data }
     catch (error) { message.error(messageOf(error)) }
   }
@@ -428,7 +361,7 @@ async function deploy() {
     message.warning('端口需为 1–65535 的整数')
     return
   }
-  if (!selectedService.value) return
+  if (busy.value || (!isCreate.value && !selectedService.value)) return
   if (isCreate.value && !siteNameValid.value) {
     message.warning('网站名称需为 2–32 位英文字母，可包含数字和连字符')
     return
@@ -483,9 +416,13 @@ async function deploy() {
     if (isCreate.value && target) {
       body.append('port', String(target.port))
       body.append('root', target.root)
-      body.append('templateFile', selectedService.value.file)
-      body.append('templateIndex', String(selectedService.value.index))
-    } else {
+      if (selectedService.value) {
+        body.append('templateFile', selectedService.value.file)
+        body.append('templateIndex', String(selectedService.value.index))
+      } else {
+        body.append('defaultTemplate', 'true')
+      }
+    } else if (selectedService.value) {
       body.append('port', String(selectedService.value.listenPort))
       body.append('root', selectedService.value.rootPath)
       body.append('serviceFile', selectedService.value.file)
@@ -505,8 +442,10 @@ async function deploy() {
     })
     consumeDeployStream(String(response.data || ''), stream, true)
     if (stream.streamError) throw new Error(stream.streamError)
+    if (stageStates.value.complete !== 'done') throw new Error('未收到发布完成确认，请刷新网站列表核对结果')
     overallPercent.value = 100
     phase.value = 'success'
+    emit('published')
   } catch (error) {
     if (controller.signal.aborted) return
     deploymentError.value = messageOf(error)
@@ -523,71 +462,17 @@ function retry() {
   deploymentError.value = ''
 }
 
-onMounted(loadServices)
+onBeforeUnmount(() => { suggestionRequest++ })
+defineExpose({ busy, phase })
 </script>
 
 <template>
-  <section class="wizard-view" aria-labelledby="wizard-title">
-    <button v-if="phase === 'form'" class="back-link" @click="step === 0 ? emit('back') : previousStep()">
-      <ArrowLeftOutlined />{{ step === 0 ? '返回首页' : '上一步' }}
-    </button>
-
+  <section class="publish-form">
     <template v-if="phase === 'form'">
-      <header class="wizard-header">
-        <span class="eyebrow">{{ isCreate ? '网站发布 · 新建' : '网站发布 · 更新' }}</span>
-        <h1 id="wizard-title">{{ isCreate ? '新建网站' : '更新网站' }}</h1>
-        <p>{{ step === 0
-          ? (isCreate ? '先选择一个参考网站，系统会自动参照它的设置。' : '选择要更新的网站，然后上传新的文件。')
-          : (isCreate ? '给网站起个英文名，再选择要发布的文件。' : '选择新的网页文件，系统会保留原网站的设置。')
-        }}</p>
-      </header>
-
-      <a-steps :current="step" size="small" class="flow-steps" :items="[
-        { title: isCreate ? '选择参考网站' : '选择网站' },
-        { title: '选择文件' },
-        { title: '自动发布' },
-      ]" />
-
-      <div v-if="step === 0" class="wizard-card glass-panel">
-        <label class="search-field">
-          <span class="sr-only">搜索网站</span>
-          <a-input v-model:value="serviceQuery" size="large" :placeholder="isCreate ? '搜索相似网站' : '搜索网站名称'" allow-clear>
-            <template #prefix><SearchOutlined /></template>
-          </a-input>
-        </label>
-
-        <a-skeleton v-if="servicesLoading" active :paragraph="{ rows: 4 }" />
-        <a-empty v-else-if="!filteredServices.length" description="没有找到可发布的网站。请让服务器管理员检查网站设置，或选择其他服务器。" />
-        <div v-else class="site-list" role="radiogroup" :aria-label="isCreate ? '选择模板网站' : '选择要更新的网站'">
-          <button
-            v-for="service in filteredServices"
-            :key="serviceKey(service)"
-            class="site-option"
-            :class="{ selected: selectedKey === serviceKey(service) }"
-            role="radio"
-            :aria-checked="selectedKey === serviceKey(service)"
-            @click="chooseService(service)"
-          >
-            <span class="site-symbol"><GlobalOutlined /></span>
-            <span class="site-copy">
-              <strong>{{ serviceName(service) }}</strong>
-              <span class="site-port">端口：{{ service.listenPort }} · {{ isCreate ? '以这个网站的设置为参考' : '更新这个网站的内容' }}</span>
-            </span>
-            <span v-if="service.hasProxy" class="site-tag">包含网站接口</span>
-            <CheckCircleFilled class="site-check" />
-            <span class="site-path" :title="service.rootPath"><FolderOpenOutlined /><span>{{ service.rootPath }}</span></span>
-          </button>
-        </div>
-
-        <div class="wizard-actions">
-          <span>{{ selectedService ? `已选择：${serviceName(selectedService)} · 端口：${selectedService.listenPort}` : '请选择一个网站继续' }}</span>
-          <a-button type="primary" size="large" :disabled="!selectedService" @click="nextStep">继续</a-button>
-        </div>
-      </div>
-
-      <div v-else class="wizard-card glass-panel setup-card">
+      <div class="setup-card">
+        <div class="publish-inputs glass-panel">
         <div v-if="isCreate" class="name-section">
-          <label for="site-name"><span>网站英文名称</span><small>只用英文字母、数字和短横线，例如 my-site</small></label>
+          <label for="site-name"><span>网站英文名称<FieldHint text="用于生成网站目录名，不会修改页面的 HTML title。" /></span><small>只用英文字母、数字和短横线，例如 my-site</small></label>
           <a-input
             id="site-name"
             v-model:value="siteName"
@@ -603,7 +488,7 @@ onMounted(loadServices)
         </div>
 
         <div class="upload-section">
-          <div class="field-label"><span>网站文件</span><small>支持 ZIP、静态文件或完整项目文件夹，最大 500MB</small></div>
+          <div class="field-label"><span>网站文件<FieldHint text="构建产物通过 SFTP 上传至服务器。" /></span><small>支持 ZIP、静态文件或完整项目文件夹，最大 500MB</small></div>
           <div
             class="upload-dropzone"
             :class="{ dragging, ready: files.length }"
@@ -634,6 +519,15 @@ onMounted(loadServices)
           </ul>
         </div>
 
+        </div>
+        <aside class="publish-options glass-panel">
+          <h2>发布设置</h2>
+          <dl class="publish-facts">
+            <div><dt>目标服务器</dt><dd>{{ server.name || server.ip }}</dd></div>
+            <div><dt>{{ isCreate ? '参考网站' : '更新网站' }}</dt><dd>{{ selectedService ? serviceName(selectedService) : '默认静态网站' }}</dd></div>
+            <div><dt>访问端口<FieldHint text="Nginx listen" /></dt><dd>{{ isCreate ? customPort ?? suggestion?.port ?? '自动分配' : publishedPort }}</dd></div>
+            <div><dt>网站目录<FieldHint text="Nginx root" /></dt><dd>{{ targetRoot || '根据名称生成' }}</dd></div>
+          </dl>
         <div v-if="isCreate && (preparing || suggestion)" class="auto-config" aria-live="polite">
           <LoadingOutlined v-if="preparing" spin />
           <CheckCircleFilled v-else />
@@ -641,28 +535,24 @@ onMounted(loadServices)
             <strong>{{ preparing ? '正在生成安全配置…' : '自动配置已就绪' }}</strong>
             <span v-if="suggestion">
               {{ suggestion.renamed ? '检测到同名目录，已自动添加随机码。' : '目录名称可用。' }}
-              {{ suggestion.firewallEnabled ? `已确认 ${suggestion.firewallKind} 允许该端口。` : '未启用防火墙，已确认端口未被 Nginx 占用。' }}
+              {{ suggestion.firewallEnabled ? `已确认 ${suggestion.firewallKind} 允许该端口。` : '网站配置中未发现重复端口。' }}
             </span>
           </div>
-          <a-popover v-if="suggestion" title="技术详情" trigger="click">
-            <template #content><dl class="tech-details"><div><dt>端口</dt><dd>{{ suggestion.port }}</dd></div><div><dt>目录</dt><dd>{{ suggestion.root }}</dd></div></dl></template>
-            <a-button type="link">查看详情</a-button>
-          </a-popover>
         </div>
 
         <section class="build-options">
           <button type="button" @click="toggleAdvanced"><span><SettingOutlined /><span><strong>构建高级选项</strong><small>默认自动识别，一般无需修改</small></span></span><i>{{ advancedOpen ? '收起' : '展开' }}</i></button>
           <div v-if="advancedOpen" class="build-options-body">
-            <label for="deployment-port"><span><strong>{{ isCreate ? '自定义端口' : '更新端口' }}</strong><small>{{ isCreate ? '留空自动分配，范围 1–65535；发布前检查占用和防火墙。' : '沿用原网站端口，更新时不可自定义。' }}</small></span><a-input-number v-if="isCreate" id="deployment-port" v-model:value="customPort" :min="1" :max="65535" :precision="0" :status="customPortValid ? undefined : 'error'" placeholder="自动分配" @blur="prepareSuggestion" /><a-input-number v-else id="deployment-port" :value="selectedService?.listenPort" disabled /></label>
+            <label for="deployment-port"><span><strong>{{ isCreate ? '自定义端口' : '更新端口' }}<FieldHint text="Nginx listen" /></strong><small>{{ isCreate ? '留空自动分配，范围 1–65535；发布前检查占用和防火墙。' : '沿用原网站端口，更新时不可自定义。' }}</small></span><a-input-number v-if="isCreate" id="deployment-port" v-model:value="customPort" :min="1" :max="65535" :precision="0" :status="customPortValid ? undefined : 'error'" placeholder="自动分配" @blur="prepareSuggestion" /><a-input-number v-else id="deployment-port" :value="selectedService?.listenPort" disabled /></label>
             <p v-if="isCreate && !customPortValid" class="field-error" role="alert">端口需为 1–65535 的整数。</p>
-            <label><span><strong>发布方式</strong><small>“直接发布”不会执行 npm，只发布已有构建产物。</small></span><a-radio-group v-model:value="buildMode"><a-radio-button value="auto">自动识别</a-radio-button><a-radio-button value="source">构建源码</a-radio-button><a-radio-button value="prebuilt">直接发布产物</a-radio-button></a-radio-group></label>
-            <label><span><strong>npm 下载缓存</strong><small>{{ npmCache ? `${formatBytes(npmCache.sizeBytes)} · ${npmCache.fileCount} 个文件` : '正在读取缓存状态' }}</small></span><a-button danger :loading="cacheBusy" @click="clearBuildCache"><DeleteOutlined />清理缓存</a-button></label>
+            <label><span><strong>发布方式<FieldHint text="源码构建会执行 npm，直接发布只传输构建产物。" /></strong><small>选择源码构建或直接发布已有文件。</small></span><a-radio-group v-model:value="buildMode"><a-radio-button value="auto">自动识别</a-radio-button><a-radio-button value="source">构建源码</a-radio-button><a-radio-button value="prebuilt">直接发布产物</a-radio-button></a-radio-group></label>
+            <label v-if="npmCache"><span><strong>依赖缓存<FieldHint text="npm 本地下载缓存" /></strong><small>{{ npmCache ? `${formatBytes(npmCache.sizeBytes)} · ${npmCache.fileCount} 个文件` : '正在读取缓存状态' }}</small></span><a-button danger :loading="cacheBusy" @click="clearBuildCache"><DeleteOutlined />清理缓存</a-button></label>
           </div>
         </section>
 
         <div class="publish-summary">
           <span class="summary-icon"><SafetyCertificateOutlined /></span>
-          <div><strong>{{ isCreate ? '将复制模板配置并发布新网站' : '只替换网站文件' }}</strong><small>{{ isCreate ? `发布端口：${portDisplay}` : `更新端口：${portDisplay}（不可修改）` }}</small><small>{{ isCreate ? `模板：${selectedService && serviceName(selectedService)}` : 'Nginx 配置、端口和服务状态均保持不变' }}</small></div>
+          <div><strong>{{ isCreate ? '创建独立网站' : '将清空网站目录并替换全部文件' }}</strong><small>{{ isCreate ? (selectedService ? '沿用参考网站配置' : '使用默认网站配置') : '保留原有网站配置，请确认已备份文件' }}</small></div>
           <a-button
             type="primary"
             size="large"
@@ -671,6 +561,7 @@ onMounted(loadServices)
             @click="deploy"
           >{{ isCreate ? '创建并发布' : '开始更新' }}</a-button>
         </div>
+        </aside>
       </div>
     </template>
 
@@ -710,13 +601,13 @@ onMounted(loadServices)
       <dl class="success-details">
         <div><dt>服务器</dt><dd>{{ server.name || server.ip }}</dd></div>
         <div><dt>网站</dt><dd>{{ isCreate ? siteName : (selectedService && serviceName(selectedService)) }}</dd></div>
-        <div><dt>{{ isCreate ? '发布端口' : '更新端口' }}</dt><dd>{{ publishedPort }}</dd></div>
+        <div><dt>{{ isCreate ? '发布端口' : '更新端口' }}<FieldHint text="Nginx listen" /></dt><dd>{{ publishedPort }}</dd></div>
         <div><dt>发布目录</dt><dd>{{ targetRoot }}</dd></div>
       </dl>
       <section class="website-access" aria-label="网站访问链接">
         <span class="website-access-icon" aria-hidden="true"><GlobalOutlined /></span>
         <div class="website-address">
-          <small>网站访问地址</small>
+          <small>网站访问地址<FieldHint text="服务器 IP 与 Nginx listen 端口组成的访问链接" /></small>
           <a :href="websiteURL" :title="websiteURL" @click.prevent="openWebsite">{{ websiteURL }}</a>
         </div>
         <a-tooltip title="复制链接">
@@ -726,7 +617,7 @@ onMounted(loadServices)
           <ExportOutlined />浏览器打开
         </a-button>
       </section>
-      <div class="success-actions"><a-button @click="emit('finished')">返回首页</a-button><a-button type="primary" @click="phase = 'form'; step = 0; files = []; siteName = ''; customPort = null; suggestion = undefined">继续发布</a-button></div>
+      <div class="success-actions"><a-button type="primary" @click="emit('finished')">返回网站列表</a-button></div>
     </section>
   </section>
 </template>

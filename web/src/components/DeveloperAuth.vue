@@ -4,7 +4,7 @@ import { message } from 'ant-design-vue'
 import { LockOutlined, SafetyCertificateOutlined } from '@ant-design/icons-vue'
 import { api, messageOf } from '../api'
 
-const props = defineProps<{ open: boolean; configured: boolean }>()
+const props = defineProps<{ open: boolean; configured: boolean; analysis: boolean }>()
 const emit = defineEmits<{ 'update:open': [value: boolean]; authenticated: [] }>()
 
 const password = ref('')
@@ -45,7 +45,7 @@ async function submit() {
     :title="configured ? '验证开发者身份' : '设置开发者密码'"
     :confirm-loading="submitting"
     :ok-button-props="{ disabled: !canSubmit }"
-    :ok-text="configured ? '解锁开发者模式' : '设置并解锁'"
+    :ok-text="analysis ? '进入源码分析' : configured ? '解锁开发者模式' : '设置并解锁'"
     cancel-text="取消"
     class="developer-auth-modal"
     @ok="submit"
@@ -53,7 +53,8 @@ async function submit() {
   >
     <div class="developer-auth-intro">
       <span><SafetyCertificateOutlined /></span>
-      <p><strong>敏感配置受密码保护</strong><small>开发者模式可以修改 Nginx 配置并重载服务，请谨慎操作。</small></p>
+      <p v-if="analysis"><strong>前端源码分析</strong><small>无需连接服务器。分析项目与开发者工作台共用密码，验证后将同时解锁。</small></p>
+      <p v-else><strong>敏感配置受密码保护</strong><small>开发者模式可以修改 Nginx 配置并重载服务，请谨慎操作。</small></p>
     </div>
     <form class="developer-auth-form" @submit.prevent="submit">
       <label for="developer-password">{{ configured ? '开发者密码' : '设置密码' }}</label>

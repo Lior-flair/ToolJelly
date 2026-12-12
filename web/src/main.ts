@@ -2,6 +2,9 @@ import { createApp } from 'vue'
 import {
   Alert,
   Button,
+  Checkbox,
+  Spin,
+  Switch,
   Collapse,
   ConfigProvider,
   Drawer,
@@ -22,12 +25,17 @@ import {
 import 'ant-design-vue/dist/reset.css'
 import './style.css'
 import App from './App.vue'
+import './workspace.css'
+import './glass.css'
 
 const app = createApp(App)
 
 ;[
   Alert,
   Button,
+  Checkbox,
+  Spin,
+  Switch,
   Collapse,
   ConfigProvider,
   Drawer,

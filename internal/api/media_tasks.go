@@ -118,9 +118,25 @@ func parseWhisperSegment(line string) (float64, string, bool) {
 	return end, strings.TrimSpace(match[3]), ok
 }
 
-func mediaDuration(ctx context.Context, input string) float64 {
+var ffmpegDuration = regexp.MustCompile(`Duration:\s*(\d+:\d+:\d+(?:\.\d+)?)`)
+
+func mediaDuration(ctx context.Context, input, whisper string) float64 {
 	probeCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	// The isolated Windows environment ships FFmpeg without ffprobe.
+	ffmpeg := filepath.Join(filepath.Dir(whisper), "ffmpeg.exe")
+	if filepath.IsAbs(whisper) && regularFile(ffmpeg) {
+		cmd := exec.CommandContext(probeCtx, ffmpeg, "-nostdin", "-hide_banner", "-i", input)
+		configureHiddenProcess(cmd)
+		configureProcessCancellation(cmd)
+		// Probing without an output file exits non-zero after printing metadata.
+		output, _ := cmd.CombinedOutput()
+		if match := ffmpegDuration.FindSubmatch(output); len(match) == 2 {
+			if seconds, ok := timestampSeconds(string(match[1])); ok {
+				return seconds
+			}
+		}
+	}
 	cmd := exec.CommandContext(probeCtx, "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", input)
 	configureHiddenProcess(cmd)
 	configureProcessCancellation(cmd)
@@ -150,7 +166,7 @@ func (a *API) runMediaTask(ctx context.Context, task model.MediaTask, whisper, d
 		}
 		_ = update(map[string]any{"status": status, "error": message})
 	}
-	task.Duration = mediaDuration(ctx, input)
+	task.Duration = mediaDuration(ctx, input, whisper)
 	if err := update(map[string]any{"duration": task.Duration}); err != nil {
 		failTask("无法保存提取进度")
 		return
@@ -160,7 +176,7 @@ func (a *API) runMediaTask(ctx context.Context, task model.MediaTask, whisper, d
 		args = append(args, "--language", task.Language)
 	}
 	cmd := exec.CommandContext(ctx, whisper, args...)
-	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8", "PYTHONUTF8=1", "PYTHONUNBUFFERED=1")
+	cmd.Env = mediaCommandEnv(whisper)
 	configureHiddenProcess(cmd)
 	configureProcessCancellation(cmd)
 	cmd.Stderr = io.Discard

@@ -4,7 +4,6 @@ import { message } from 'ant-design-vue'
 import { api, messageOf } from '../api'
 import { scanLanguageFiles, type LanguageSource } from '../localization'
 
-defineEmits<{ back: [] }>()
 const tab = ref('export')
 const files = ref<File[]>([])
 const directoryName = ref('')
@@ -90,7 +89,6 @@ async function copy(content: string) {
   <section class="localization-workspace" aria-labelledby="localization-title">
     <div class="workspace-heading">
       <div><h1 id="localization-title">多语言导入导出</h1><p>语言 JSON 与 Excel / CSV 互转，按语言整理翻译内容。</p></div>
-      <a-button @click="$emit('back')">返回首页</a-button>
     </div>
     <a-tabs v-model:activeKey="tab">
       <a-tab-pane key="export" tab="导出表格">
@@ -179,11 +177,11 @@ h3 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .controls { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
 .selected-file { min-width: 0; overflow-wrap: anywhere; font-size: 13px; color: var(--muted); }
 .field { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-top: 24px; }
-.field > span { min-width: 156px; color: #e1e1ec; font-size: 13px; }
+.field > span { min-width: 156px; color: var(--text); font-size: 13px; }
 .field :deep(.ant-radio-group) { display: flex; flex-wrap: wrap; row-gap: 8px; }
-.file-button { display: inline-flex; flex-shrink: 0; align-items: center; position: relative; min-height: 44px; padding: 9px 20px; border: 1px solid rgba(139,124,255,.6); border-radius: 12px; color: #ddd8ff; background: rgba(139,124,255,.07); cursor: pointer; transition: background 150ms ease, border-color 150ms ease; }
-.file-button:hover { background: rgba(139,124,255,.16); border-color: #a99eff; }
-.file-button:focus-within { outline: 2px solid #c8bfff; outline-offset: 3px; }
+.file-button { display: inline-flex; flex-shrink: 0; align-items: center; position: relative; min-height: 44px; padding: 9px 20px; border: 1px solid rgba(var(--tint),.6); border-radius: 12px; color: var(--success); background: rgba(var(--tint),.07); cursor: pointer; transition: background 150ms ease, border-color 150ms ease; }
+.file-button:hover { background: rgba(var(--tint),.16); border-color: #65dec0; }
+.file-button:focus-within { outline: 2px solid #65dec0; outline-offset: 3px; }
 .file-button input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
 .tool-panel > .hint { font-size: 13px; line-height: 1.8; margin: 16px 0 24px; overflow-wrap: anywhere; }
 .tool-panel > .hint:last-child { margin-bottom: 0; }
@@ -194,8 +192,8 @@ h3 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .language-row span { font-size: 12px; }
 .language-row small { width: 100%; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .export-controls { margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--border); }
-.scan-errors { padding: 16px; background: #402732; border-radius: 12px; margin: 20px 0; overflow-wrap: anywhere; }
-.scan-errors p { color: #ffb7c0; margin-bottom: 8px; }
+.scan-errors { padding: 16px; background: var(--inset); border-radius: 12px; margin: 20px 0; overflow-wrap: anywhere; }
+.scan-errors p { color: var(--danger); margin-bottom: 8px; }
 .import-error { margin-top: 20px; }
 .results { margin-top: 28px; }
 .results-heading { margin-bottom: 16px; }
@@ -206,8 +204,8 @@ h3 { margin: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
 .results-grid .tool-panel { padding: 20px; }
 .result-heading { margin-bottom: 16px; }
 .result-heading > .ant-btn { flex-shrink: 0; }
-textarea { display: block; width: 100%; height: 400px; min-height: 240px; resize: vertical; background: #0b0e18; color: #e2defa; border: 1px solid var(--border-strong); border-radius: 12px; padding: 16px; font: 13px/1.8 Consolas, monospace; tab-size: 2; scrollbar-width: thin; scrollbar-color: #49425e #0b0e18; }
-textarea:focus-visible { outline: 2px solid #8b7cff; outline-offset: 2px; }
+textarea { display: block; width: 100%; height: 400px; min-height: 240px; resize: vertical; background: var(--inset); color: var(--text); border: 1px solid var(--border-strong); border-radius: 12px; padding: 16px; font: 13px/1.8 Consolas, monospace; tab-size: 2; scrollbar-width: thin; scrollbar-color: #49425e #101618; }
+textarea:focus-visible { outline: 2px solid #65dec0; outline-offset: 2px; }
 @media (max-width: 900px) {
   .results-grid { grid-template-columns: 1fr; }
 }

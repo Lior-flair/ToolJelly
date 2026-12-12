@@ -108,3 +108,38 @@ func TestSelectDeploymentPort(t *testing.T) {
 		t.Fatal("expected an error when no ports are allowed")
 	}
 }
+
+func TestStandaloneDeployment(t *testing.T) {
+	parent, reference, err := (deploymentSuggestionInput{}).base()
+	if err != nil || parent != "/var/www" {
+		t.Fatal(parent, err)
+	}
+	port, err := selectDeploymentPort(reference, nil, map[int]bool{}, func(int) bool { return true })
+	if err != nil || port != 8080 {
+		t.Fatal(port, err)
+	}
+	files := []nginx.ConfigFile{{Path: "/etc/nginx/nginx.conf", Content: "events {}\nstream { include stream/*.conf; }\nhttp {\n include conf.d/*.conf;\n server { include snippets/*; }\n}"}}
+	candidates := deploymentConfigCandidates("", files, port)
+	if len(candidates) != 1 || !strings.HasPrefix(candidates[0], "/etc/nginx/conf.d/") {
+		t.Fatal(candidates)
+	}
+	raw, err := cloneServerBlock(defaultSiteTemplate, 8100, parent+"/my-site")
+	blocks := nginx.Parse("site.conf", raw)
+	if err != nil || len(blocks) != 1 || blocks[0].ListenPort != 8100 || blocks[0].RootPath != "/var/www/my-site" {
+		t.Fatal(raw, err)
+	}
+	if !defaultSiteRootRE.MatchString("/var/www/my-site") || defaultSiteRootRE.MatchString("/var/www/../other") {
+		t.Fatal("invalid root policy")
+	}
+}
+func TestDeploymentReferenceRequiredTogether(t *testing.T) {
+	for _, input := range []deploymentSuggestionInput{{ReferencePort: 8080}, {ReferenceRoot: "/srv/sites/app"}} {
+		if _, _, err := input.base(); err == nil {
+			t.Fatal("partial reference accepted")
+		}
+	}
+	input := deploymentSuggestionInput{ReferencePort: 8081, ReferenceRoot: "/srv/sites/app"}
+	if parent, port, err := input.base(); parent != "/srv/sites" || port != 8081 || err != nil {
+		t.Fatal(parent, port, err)
+	}
+}
