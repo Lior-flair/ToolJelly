@@ -4,7 +4,6 @@ $root = Split-Path -Parent $PSScriptRoot
 $source = Join-Path $root "assets\app.png"
 $icon = Join-Path $root "assets\app.ico"
 $resource = Join-Path $root "cmd\server\app_windows.syso"
-$rc = Join-Path $env:TEMP "zero-devops-shell-icon.rc"
 
 if (-not (Test-Path -LiteralPath $source)) {
     throw "Windows icon source is missing: $source"
@@ -75,14 +74,16 @@ $windres = Get-Command windres -ErrorAction SilentlyContinue
 if (-not $windres) {
     throw "windres was not found. Install MinGW-w64 or add windres.exe to PATH."
 }
-$iconPath = $icon.Replace("\", "/")
-Set-Content -LiteralPath $rc -Value "1 ICON `"$iconPath`"" -Encoding ASCII
+$rc = [IO.Path]::GetTempFileName()
+Push-Location -LiteralPath (Split-Path -Parent $icon)
 try {
-    & $windres.Source -i $rc -O coff -o $resource
+    Set-Content -LiteralPath $rc -Value '1 ICON "app.ico"' -Encoding ASCII
+    & $windres.Source -J rc -i $rc -O coff -o $resource
     if ($LASTEXITCODE -ne 0) {
         throw "windres failed with exit code $LASTEXITCODE."
     }
 } finally {
+    Pop-Location
     Remove-Item -LiteralPath $rc -Force -ErrorAction SilentlyContinue
 }
 

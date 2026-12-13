@@ -4,69 +4,157 @@ $web = Join-Path $root "web"
 $embedded = Join-Path $root "internal\frontend\dist"
 $output = Join-Path $root "bin\zero-devops-shell.exe"
 $nodeVersion = "v22.20.0"
-$nodeArchiveName = "node-$nodeVersion-win-x64.zip"
 $nodeRuntime = Join-Path $root "internal\api\runtime\node-win-x64.zip"
-$resourceScript = Join-Path $PSScriptRoot "generate-windows-resources.ps1"
+# nodejs.org/dist/v22.20.0/SHASUMS256.txt, node-v22.20.0-win-x64.zip
+$nodeHash = "BB819D6EB8F5BFDA294BBC83A7E4EC6539DA67C4233D54B0D655B9248B15E29D"
 
-function Invoke-Checked {
-    param(
-        [Parameter(Mandatory = $true)][scriptblock]$Command,
-        [Parameter(Mandatory = $true)][string]$Description
-    )
+function Invoke-BuildStep {
+    param([string]$Description, [scriptblock]$Command)
+    Write-Host "==> $Description"
     & $Command
     if ($LASTEXITCODE -ne 0) {
         throw "$Description failed with exit code $LASTEXITCODE."
     }
 }
 
-if (-not (Test-Path $nodeRuntime)) {
-    $nodeBaseUrl = "https://nodejs.org/dist/$nodeVersion"
-    $downloadedArchive = Join-Path $env:TEMP $nodeArchiveName
-    $checksums = Join-Path $env:TEMP "zero-devops-node-SHASUMS256.txt"
-    Write-Host "Downloading official portable Node.js $nodeVersion..."
-    Invoke-WebRequest -UseBasicParsing "$nodeBaseUrl/$nodeArchiveName" -OutFile $downloadedArchive
-    Invoke-WebRequest -UseBasicParsing "$nodeBaseUrl/SHASUMS256.txt" -OutFile $checksums
-    $checksumLine = Get-Content $checksums | Where-Object { $_ -match "\s+$([Regex]::Escape($nodeArchiveName))$" } | Select-Object -First 1
-    if (-not $checksumLine) {
-        throw "Could not find $nodeArchiveName in the official Node.js checksum manifest."
+function Initialize-WindowsCompiler {
+    $compilerBin = Join-Path $root "tmp\dev-toolchain\w64devkit\bin"
+    if (Test-Path -LiteralPath (Join-Path $compilerBin "gcc.exe")) {
+        $env:Path = "$compilerBin;$env:Path"
     }
-    $expectedHash = ($checksumLine -split "\s+")[0].ToLowerInvariant()
-    $actualHash = (Get-FileHash -Algorithm SHA256 $downloadedArchive).Hash.ToLowerInvariant()
-    if ($actualHash -ne $expectedHash) {
-        throw "Portable Node.js checksum verification failed."
-    }
-    Copy-Item -LiteralPath $downloadedArchive -Destination $nodeRuntime
-    Remove-Item -LiteralPath $downloadedArchive, $checksums -Force
-}
-
-& $resourceScript
-
-Push-Location $web
-try {
-    if (-not (Test-Path "node_modules\.bin\vue-tsc.cmd")) {
-        if (Test-Path "package-lock.json") {
-            Invoke-Checked { npm ci } "npm ci"
-        } else {
-            Invoke-Checked { npm install } "npm install"
+    foreach ($tool in 'gcc.exe','g++.exe','windres.exe') {
+        if (-not (Get-Command $tool -CommandType Application -ErrorAction SilentlyContinue)) {
+            throw "Missing $tool. Add x64 MinGW-w64 to PATH or install w64devkit under tmp\dev-toolchain."
         }
     }
-    Invoke-Checked { npm run build } "Vue production build"
-} finally {
-    Pop-Location
+    $target = & gcc.exe -dumpmachine
+    if ($LASTEXITCODE -ne 0 -or $target -notmatch '^x86_64.*mingw') {
+        throw "Expected x64 MinGW-w64, found $target."
+    }
+    $env:GOOS = 'windows'
+    $env:GOARCH = 'amd64'
+    $env:CGO_ENABLED = '1'
+    $env:CC = 'gcc'
+    $env:CXX = 'g++'
+
+    $candidates = @(
+        if ($env:GOROOT) { Join-Path $env:GOROOT 'bin\go.exe' }
+        if ($env:MISE_INSTALLS_DIR) { Join-Path $env:MISE_INSTALLS_DIR 'go\global\bin\go.exe' }
+        (Get-Command go.exe -All -CommandType Application -ErrorAction SilentlyContinue).Source
+    )
+    foreach ($candidate in $candidates) {
+        if (!$candidate -or !(Test-Path -LiteralPath $candidate -PathType Leaf)) { continue }
+        try {
+            $sdk = & $candidate env GOROOT 2>$null
+            if ($LASTEXITCODE -ne 0 -or !$sdk) { continue }
+            $goBin = Join-Path $sdk 'bin'
+            if (!(Test-Path -LiteralPath (Join-Path $goBin 'go.exe'))) { continue }
+            $env:Path = "$goBin;$env:Path"
+            & go.exe version
+            if ($LASTEXITCODE -eq 0) { return }
+        } catch { Write-Verbose $_ }
+    }
+    throw 'No working Go SDK. Check GOROOT, MISE_INSTALLS_DIR or PATH.'
 }
 
-New-Item -ItemType Directory -Force -Path $embedded | Out-Null
-Copy-Item -Path (Join-Path $web "dist\*") -Destination $embedded -Recurse -Force
+function Initialize-PortableNode {
+    if (!(Test-Path -LiteralPath $nodeRuntime -PathType Leaf) -or
+        (Get-FileHash -LiteralPath $nodeRuntime -Algorithm SHA256).Hash -ne $nodeHash) {
+        $archive = Join-Path $stage 'node.zip'
+        Write-Host "Downloading Node.js $nodeVersion (missing or invalid cache)..."
+        Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/$nodeVersion/node-$nodeVersion-win-x64.zip" -OutFile $archive
+        if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $nodeHash) {
+            throw 'Portable Node.js checksum mismatch. Build stopped.'
+        }
+        Copy-Item -LiteralPath $archive -Destination $nodeRuntime -Force
+    }
+    # Use the same verified runtime for the build and the packaged app, independent of NVM.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($nodeRuntime, $stage)
+    $nodeBin = Join-Path $stage "node-$nodeVersion-win-x64"
+    $env:Path = "$nodeBin;$env:Path"
+    $script:nodeExe = Join-Path $nodeBin 'node.exe'
+    $script:npmCli = Join-Path $nodeBin 'node_modules\npm\bin\npm-cli.js'
+    Invoke-BuildStep 'Portable Node.js' { & $nodeExe --version }
+}
 
-Push-Location $root
+function Build-WebApplication {
+    Push-Location -LiteralPath $web
+    try {
+        & $nodeExe (Join-Path $PSScriptRoot 'check-web-deps.mjs')
+        if ($LASTEXITCODE -eq 1) {
+            Invoke-BuildStep 'Install locked web dependencies' { & $nodeExe $npmCli ci --include=dev --include=optional --no-audit --no-fund }
+        } elseif ($LASTEXITCODE -ne 0) {
+            throw 'Could not validate web dependencies.'
+        }
+        $tests = @(Get-ChildItem -LiteralPath 'tests' -Filter '*.test.mjs' -File | ForEach-Object { $_.FullName })
+        Invoke-BuildStep 'Web tests' { & $nodeExe --test @tests }
+        Invoke-BuildStep 'Vue production build' { & $nodeExe $npmCli run build }
+    } finally { Pop-Location }
+
+    $fresh = Join-Path $stage 'dist'
+    Copy-Item -LiteralPath (Join-Path $web 'dist') -Destination $fresh -Recurse
+    if (!(Test-Path -LiteralPath (Join-Path $fresh 'index.html') -PathType Leaf)) {
+        throw 'Missing web entry point.'
+    }
+    # Swap complete trees so previous Vite chunks cannot be included by go:embed.
+    $previous = Join-Path $stage 'previous-dist'
+    if (Test-Path -LiteralPath $embedded) {
+        $current = Get-Item -LiteralPath $embedded
+        if (!$current.PSIsContainer -or ($current.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $current.FullName -ne (Join-Path $root 'internal\frontend\dist')) {
+            throw "Unexpected embed directory: $embedded"
+        }
+        [IO.Directory]::Move($current.FullName, $previous)
+    }
+    try {
+        [IO.Directory]::Move($fresh, $embedded)
+    } catch {
+        if (Test-Path -LiteralPath $previous) { [IO.Directory]::Move($previous, $embedded) }
+        throw
+    }
+}
+
+$before = @{}
+foreach ($name in 'Path','CGO_ENABLED','GOOS','GOARCH','CC','CXX') {
+    $before[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+}
+$stage = Join-Path $root ('tmp\package-' + [Guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $stage -Force | Out-Null
+Push-Location -LiteralPath $root
 try {
-    Invoke-Checked { go test ./... } "Go tests"
-    New-Item -ItemType Directory -Force -Path (Join-Path $root "bin") | Out-Null
-    Invoke-Checked { go build -trimpath -ldflags="-s -w -H=windowsgui" -o $output ./cmd/server } "Windows executable build"
+    Initialize-WindowsCompiler
+    Initialize-PortableNode
+    & (Join-Path $PSScriptRoot 'generate-windows-resources.ps1')
+    Invoke-BuildStep 'Source scanner' { & $nodeExe (Join-Path $root 'scanner\build.mjs') }
+    Build-WebApplication
+    Invoke-BuildStep 'Go tests' { & go.exe test ./... }
+    $binary = Join-Path $stage 'zero-devops-shell.exe'
+    Invoke-BuildStep 'Windows executable' { & go.exe build -trimpath -ldflags="-s -w -H=windowsgui" -o $binary ./cmd/server }
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($binary))
+    try {
+        $reader.BaseStream.Position = 60
+        $offset = $reader.ReadUInt32()
+        $reader.BaseStream.Position = $offset
+        if ($reader.ReadUInt32() -ne 0x4550 -or $reader.ReadUInt16() -ne 0x8664) { throw 'Invalid x64 executable.' }
+        $reader.BaseStream.Position = $offset + 92
+        if ($reader.ReadUInt16() -ne 2) { throw 'Expected a Windows GUI executable.' }
+    } finally { $reader.Dispose() }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $output) | Out-Null
+    if (Test-Path -LiteralPath $output -PathType Leaf) {
+        [IO.File]::Replace($binary, $output, (Join-Path $stage 'previous.exe'))
+    } else {
+        [IO.File]::Move($binary, $output)
+    }
+    $artifact = Get-Item -LiteralPath $output
+    Write-Host "Built $output ($([Math]::Round($artifact.Length / 1MB, 2)) MB)"
+    Write-Host "SHA256: $((Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash)"
 } finally {
     Pop-Location
+    foreach ($name in $before.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name], 'Process') }
+    $scratch = Get-Item -LiteralPath $stage
+    if ($scratch.Parent.FullName -eq (Join-Path $root 'tmp') -and $scratch.Name -match '^package-[0-9a-f]{32}$' -and
+        !($scratch.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        Remove-Item -LiteralPath $scratch.FullName -Recurse -Force -ErrorAction Continue
+    }
 }
-
-$artifact = Get-Item $output
-Write-Host "Built standalone executable:"
-Write-Host "$($artifact.FullName) ($([Math]::Round($artifact.Length / 1MB, 2)) MB)"
