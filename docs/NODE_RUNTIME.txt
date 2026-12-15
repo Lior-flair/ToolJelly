@@ -1,0 +1,3 @@
+The Windows build script downloads the pinned official portable Node.js ZIP
+to internal/api/runtime/node-win-x64.zip and verifies its SHA-256 checksum
+before compiling the executable. Paths are relative to the repository root.
