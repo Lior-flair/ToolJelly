@@ -1,3 +1,4 @@
+param([ValidatePattern('^(dev|v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*))$')][string]$Version = 'dev')
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $web = Join-Path $root "web"
@@ -130,7 +131,7 @@ try {
     Build-WebApplication
     Invoke-BuildStep 'Go tests' { & go.exe test ./... }
     $binary = Join-Path $stage 'zero-devops-shell.exe'
-    Invoke-BuildStep 'Windows executable' { & go.exe build -trimpath -ldflags="-s -w -H=windowsgui" -o $binary ./cmd/server }
+    Invoke-BuildStep 'Windows executable' { & go.exe build -trimpath -ldflags="-s -w -H=windowsgui -X main.version=$Version" -o $binary ./cmd/server }
     $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($binary))
     try {
         $reader.BaseStream.Position = 60

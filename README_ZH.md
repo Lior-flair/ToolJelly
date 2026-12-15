@@ -124,3 +124,11 @@ location /api/ {
 - 目前支持 JSON 字符串翻译，不支持 JS/TS 语言模块、数组、数字、布尔值或 null。重复语言名、重复 key、路径冲突及无效文件会显示错误；扫描有错误时需修正后再导出，避免遗漏翻译。嵌套源 JSON 的字段名不能包含点号，已有点号 key 请使用平铺模式。
 
 功能校验：`node web/tests/localization.test.mjs`、`go test ./internal/api -run TestLocalization`。
+
+## Windows 正式版与更新
+
+从 [GitHub Releases](https://github.com/Lior-flair/Zero-DevOps-Shell/releases/latest) 下载 zero-devops-shell.exe，放在有写入权限的目录。首次使用自动更新需要手动下载 v1.0.0 或更高版本。
+
+正式版启动时最多等待 6 秒检查最新稳定版。发现更高版本后先下载、核对 GitHub 提供的文件大小和 SHA-256，再替换并重启。下载超时为 3 分钟。失败时继续打开当前版本，详情见数据目录下的 startup.log。Windows 锁定旧文件时，程序目录可能保留 .zds-*.tmp.old 备份。设置环境变量 ZDS_DISABLE_UPDATE=1 可跳过检查。
+
+发布新版时运行 ./scripts/build-exe.ps1 -Version v1.0.1（替换成目标版本），创建同名 Git 标签，将 bin/zero-devops-shell.exe 原名上传至该标签的 GitHub Release 并发布为最新稳定版。默认 dev 构建不检查更新。

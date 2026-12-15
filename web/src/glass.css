@@ -185,3 +185,18 @@ button:focus-visible,[tabindex]:focus-visible {outline-color:var(--accent)!impor
   :root {--surface:var(--surface-strong);--shelf:var(--surface-strong);--sky:none}
 }
 
+
+html {--frame-height:0px;overflow:hidden}
+html.native-frame {--frame-height:38px}
+body {min-height:0;height:100dvh;overflow:hidden;padding-top:var(--frame-height)}
+.app-shell {height:calc(100dvh - var(--frame-height));min-height:0;overflow:auto;scrollbar-width:none}
+.app-shell :where(*) {scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
+.app-shell :where(*):hover {scrollbar-color:color-mix(in srgb,var(--muted) 50%,transparent) transparent}
+.app-shell .rail,.app-shell .rail nav,.app-shell.home #main-content {scrollbar-width:none}
+@media (min-width:1001px) {
+  .app-shell {grid-template-rows:minmax(0,1fr);overflow:hidden}
+  .app-shell .rail {position:static;height:100%;min-height:0}
+  .desk {display:flex;flex-direction:column;min-height:0}
+  .desk .command-bar {flex:none}
+  .desk #main-content {width:100%;min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;margin:0 auto}
+}

@@ -19,6 +19,8 @@ import (
 	"zero-devops-shell/internal/sshmanager"
 )
 
+var version = "dev"
+
 func main() {
 	if err := run(); err != nil {
 		desktop.ShowError("Zero DevOps Shell 启动失败", err.Error())
@@ -40,6 +42,10 @@ func run() error {
 	// Write the file first: a windowsgui executable may not have a valid stderr
 	// handle, and io.MultiWriter stops at the first failed writer.
 	log.SetOutput(io.MultiWriter(logFile, os.Stderr))
+	log.Printf("version %s", version)
+	if checkUpdate() {
+		return nil
+	}
 	log.Printf("starting Zero DevOps Shell; data directory: %s", absolutePath(cfg.DataDir))
 	cipher, err := crypto.New(filepath.Join(cfg.DataDir, "master.key"), os.Getenv("ZDS_MASTER_KEY"))
 	if err != nil {

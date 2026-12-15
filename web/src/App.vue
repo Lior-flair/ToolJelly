@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import WindowFrame from './WindowFrame.vue'
 import { computed, onMounted, ref, watchEffect } from 'vue'
 import { theme as antTheme, message } from 'ant-design-vue'
 import {
@@ -48,6 +49,10 @@ const groups = [
   { name: '开发', items: [{ key: 'dev', title: '开发者模式', icon: CodeOutlined }] },
 ] as const
 type Page = typeof groups[number]['items'][number]['key']
+function resetScroll() {
+  document.querySelector('.app-shell')?.scrollTo(0, 0)
+  document.getElementById('main-content')?.scrollTo(0, 0)
+}
 const page = ref<Page>(location.pathname === '/tools/qrcode/index.html' ? 'qr' : 'home')
 const current = computed(() => groups.flatMap(g => [...g.items]).find(i => i.key === page.value))
 const developer = ref<InstanceType<typeof DeveloperConsole>>()
@@ -64,7 +69,7 @@ function navigate(next: Page) {
   if (next === 'dev' || next === 'analysis') return openProtectedPage(next)
   if (next === 'servers' || (next === 'sites' && !selectedServer.value)) return openServerManager()
   page.value = next
-  window.scrollTo(0, 0)
+  resetScroll()
 }
 
 const dark = ref((localStorage.getItem('zero-theme') ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark')
@@ -110,7 +115,7 @@ function onConnected(server: Server) {
   selectedServer.value = server
   if (page.value !== 'dev') {
     page.value = 'sites'
-    window.scrollTo(0, 0)
+    resetScroll()
   }
 }
 
@@ -158,7 +163,7 @@ async function openProtectedPage(target: 'dev' | 'analysis') {
 
 function showProtectedPage() {
   page.value = authTarget.value
-  window.scrollTo(0, 0)
+  resetScroll()
 }
 
 function onDeveloperAuthenticated() {
@@ -178,7 +183,8 @@ onMounted(() => {
 
 <template>
   <a-config-provider :theme="themeConfig">
-    <div class="app-shell">
+    <WindowFrame />
+    <div class="app-shell" :class="{ home: page === 'home' }">
       <aside class="rail">
         <button class="wordmark" @click="navigate('home')">
           <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="currentColor" rx="9"/><path d="M8 9H24L9 23H24M8 16H24" stroke="white" stroke-width="3" fill="none"/></svg>

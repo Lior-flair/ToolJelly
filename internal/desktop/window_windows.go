@@ -69,7 +69,68 @@ func Show(title, url string) error {
 	window.SetTitle(title)
 	window.SetSize(1280, 800, webview.HintNone)
 	setWindowIcon(window.Window())
+	if err := installFrame(window); err != nil {
+		return err
+	}
 	window.Navigate(url)
 	window.Run()
+	return nil
+}
+
+// Keep Windows sizing and snap styles, but let WebView2 paint the frame.
+func installFrame(w webview.WebView) error {
+	hwnd := uintptr(w.Window())
+	common := syscall.NewLazyDLL("comctl32.dll")
+	def := common.NewProc("DefSubclassProc")
+	zoom := user32.NewProc("IsZoomed")
+	post := user32.NewProc("PostMessageW")
+	proc := syscall.NewCallback(func(h, msg, wp, lp, id, data uintptr) uintptr {
+		if msg == 0x83 && wp != 0 { // WM_NCCALCSIZE
+			if maximized, _, _ := zoom.Call(h); maximized != 0 {
+				rect := (*[4]int32)(unsafe.Pointer(lp))
+				left, top := rect[0], rect[1]
+				def.Call(h, msg, wp, lp)
+				rect[1] = top + (rect[0] - left)
+			}
+			return 0
+		}
+		result, _, _ := def.Call(h, msg, wp, lp)
+		return result
+	})
+	if err := w.Bind("zdsWindow", func(action string) bool {
+		maximized, _, _ := zoom.Call(hwnd)
+		var command uintptr
+		switch action {
+		case "state":
+			return maximized != 0
+		case "close":
+			post.Call(hwnd, 0x10, 0, 0)
+			return false
+		case "minimize":
+			command = 0xf020
+		case "toggle":
+			command = 0xf030
+			if maximized != 0 {
+				command = 0xf120
+			}
+		case "drag":
+			command = 0xf012
+		default:
+			directions := map[string]uintptr{"w": 1, "e": 2, "n": 3, "nw": 4, "ne": 5, "s": 6, "sw": 7, "se": 8}
+			direction, ok := directions[action]
+			if !ok || maximized != 0 {
+				return false
+			}
+			command = 0xf000 + direction
+		}
+		post.Call(hwnd, 0x112, command, 0) // WM_SYSCOMMAND
+		return maximized != 0
+	}); err != nil {
+		return err
+	}
+	if ok, _, err := common.NewProc("SetWindowSubclass").Call(hwnd, proc, 1, 0); ok == 0 {
+		return fmt.Errorf("window frame: %v", err)
+	}
+	user32.NewProc("SetWindowPos").Call(hwnd, 0, 0, 0, 0, 0, 0x37)
 	return nil
 }
