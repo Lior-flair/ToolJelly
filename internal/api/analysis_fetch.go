@@ -24,6 +24,8 @@ import (
 const maxRouteResponseBytes = int64(10 << 20)
 
 type routeFetchInput struct {
+	Infer      bool              `json:"infer"`
+	Config     json.RawMessage   `json:"config"`
 	URL        string            `json:"url"`
 	Method     string            `json:"method"`
 	Headers    map[string]string `json:"headers"`
@@ -187,10 +189,14 @@ func (a *API) fetchRouteImport(c *gin.Context) {
 		fail(c, http.StatusBadGateway, "route response exceeds 10 MB")
 		return
 	}
-	parseInput := routeParseInput{TemplateID: input.TemplateID, Payload: payload, SourceType: input.SourceType, Scope: input.Scope, RoleLabel: input.RoleLabel}
+	if input.Infer && !input.Commit {
+		previewInferredTemplate(c, payload)
+		return
+	}
+	parseInput := routeParseInput{Config: input.Config, TemplateID: input.TemplateID, Payload: payload, SourceType: input.SourceType, Scope: input.Scope, RoleLabel: input.RoleLabel}
 	var parsed analysiscore.Result
 	var templateID uint
-	if input.TemplateID > 0 {
+	if input.TemplateID > 0 || (!input.Commit && len(input.Config) > 0) {
 		parsed, templateID, err = a.parseRouteInput(parseInput)
 	} else {
 		parsed, templateID, err = a.matchProjectTemplate(projectID, payload)

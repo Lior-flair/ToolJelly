@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { message, Modal } from 'ant-design-vue'
 import { CheckCircleFilled, CodeOutlined, CopyOutlined, DatabaseOutlined, DeleteOutlined, DownloadOutlined, PlusOutlined, SaveOutlined, SearchOutlined, StarFilled, StarOutlined, UploadOutlined } from '@ant-design/icons-vue'
 import { api, messageOf } from '../../api'
@@ -12,7 +12,7 @@ const scanRevision = ref(0)
 type Project = { id: number; name: string; key: string; stack: string; defaultTemplateId?: number; allowedHosts?: string }
 type Template = { id: number; projectId?: number; name: string; scene: string; config: string; version: number }
 type ParsedRoute = { externalId: string; parentExternalId: string; name: string; path: string; componentKey: string; permissions: string[]; enabled: boolean }
-type Preview = { routes: ParsedRoute[]; globalPermissions: string[]; roles: string[]; warnings: string[]; matchedTemplateId?: number }
+type Preview = { suggestion?: { routeListPath: string }; routes: ParsedRoute[]; globalPermissions: string[]; roles: string[]; warnings: string[]; matchedTemplateId?: number }
 type Snapshot = { id: number; sourceType: string; scope: string; roleLabel: string; routeCount: number; permissionCount: number; isCurrent: boolean; createdAt: string }
 type TemplateForm = {
   routeListPath: string; globalPermissionPaths: string; rolePaths: string; permissionSeparator: string; defaultEnabled: boolean
@@ -61,6 +61,42 @@ const allowedHostsText = ref('')
 const selectedProject = computed(() => projects.value.find(item => item.id === selectedProjectId.value))
 const projectTemplates = computed(() => templates.value.filter(item => !item.projectId || item.projectId === selectedProjectId.value))
 
+const templateSearch = ref('')
+const savedFields = ref('')
+const selectedTemplate = computed(() => projectTemplates.value.find(t => t.id === selectedTemplateId.value))
+const templateOptions = computed(() => {
+  const term = templateSearch.value.trim()
+  const options: { value: number | string; label: string }[] = projectTemplates.value.map(t => ({
+    value: t.id,
+    label: [t.name, t.projectId ? '项目' : '全局', t.scene === 'login_response' ? '登录响应' : '路由响应', 'v' + t.version,
+      t.id === selectedProject.value?.defaultTemplateId ? '默认' : ''].filter(Boolean).join(' · '),
+  })).filter(t => t.label.toLowerCase().includes(term.toLowerCase()))
+  if (!term) options.unshift({ value: 0, label: '自动匹配（默认 → 项目 → 全局）' })
+  if (!options.length) options.push({ value: 'create:' + term, label: '＋ 新增「' + term + '」' })
+  return options
+})
+
+function selectTemplate(id: number | string) {
+  templateSearch.value = ''
+  if (typeof id === 'string') return resetTemplate(id.slice(7))
+  if (!id) return autoMatch()
+  const item = projectTemplates.value.find(t => t.id === id)
+  if (item) chooseTemplate(item)
+}
+
+function autoMatch() {
+  resetTemplate('通用后台响应')
+  manualTemplateDraft.value = false
+}
+
+function currentFields() {
+  return JSON.stringify([templateName.value.trim(), scene.value, templateConfig()])
+}
+
+watch([templateForm, templateName, scene, importMode, payloadText, onlineURL, onlineMethod, onlineHeaders, onlineBody], () => {
+  preview.value = undefined
+}, { flush: 'sync' })
+
 function parseJSON(text: string, label: string) {
   try { return JSON.parse(text) }
   catch { throw new Error(`${label}不是有效 JSON`) }
@@ -107,6 +143,7 @@ async function analyzeTypeScript(root = typeScriptRoot.value, routePath = typeSc
 function applyTypeScriptSuggestion() {
   const suggestion = typeScriptSuggestion.value
   if (!suggestion) return
+  resetTemplate(suggestion.rootType || '新解析模板')
   const fields = suggestion.fields
   Object.assign(templateForm, {
     routeListPath: suggestion.routeListPath,
@@ -140,7 +177,7 @@ async function loadProjectData() {
 
 async function selectProject(id: number) {
   selectedProjectId.value = id
-  selectedTemplateId.value = undefined
+  autoMatch()
   preview.value = undefined
   const project = projects.value.find(item => item.id === id)
   try { allowedHostsText.value = JSON.parse(project?.allowedHosts || '[]').join(', ') } catch { allowedHostsText.value = '' }
@@ -172,7 +209,9 @@ function chooseTemplate(template: Template) {
   selectedTemplateId.value = template.id
   templateName.value = template.name
   scene.value = template.scene
+  templateSearch.value = ''
   loadTemplateConfig(template.config)
+  savedFields.value = currentFields()
   preview.value = undefined
   templateMissing.value = false
   manualTemplateDraft.value = false
@@ -183,12 +222,15 @@ async function saveTemplate() {
   const config = templateConfig()
   const body = { projectId: selectedProjectId.value, name: templateName.value.trim(), scene: scene.value, config }
   if (!body.name) throw new Error('请输入模板名称')
-  if (selectedTemplateId.value) {
+  if (selectedTemplateId.value && savedFields.value === currentFields()) return selectedTemplateId.value
+  if (selectedTemplateId.value && selectedTemplate.value?.projectId) {
     await api.put(`/analysis/templates/${selectedTemplateId.value}`, body)
   } else {
     selectedTemplateId.value = (await api.post('/analysis/templates', body)).data.id
   }
   await loadProjectData()
+  savedFields.value = currentFields()
+  manualTemplateDraft.value = false
   message.success('模板已保存')
   if (templateMissing.value && payloadText.value.trim()) await previewImport()
   return selectedTemplateId.value
@@ -206,10 +248,24 @@ async function setDefaultTemplate() {
   await loadProjects(); message.success('已设为项目默认模板')
 }
 
-async function deleteTemplate() {
-  if (!selectedTemplateId.value) return
-  await api.delete(`/analysis/templates/${selectedTemplateId.value}`)
-  resetTemplate(); await loadProjectData(); message.success('模板已删除')
+function deleteTemplate() {
+  const item = selectedTemplate.value
+  if (!item?.projectId) return
+  Modal.confirm({
+    title: '删除模板「' + item.name + '」？',
+    content: '已被路由快照引用的模板无法删除。', okText: '删除', okType: 'danger', cancelText: '取消',
+    async onOk() {
+      try {
+        await api.delete('/analysis/templates/' + item.id)
+        autoMatch()
+        await loadProjects()
+        message.success('模板已删除')
+      } catch (error) {
+        const detail = messageOf(error)
+        message.error(detail.includes('used by route snapshots') ? '该模板已被路由快照引用，无法删除' : detail)
+      }
+    },
+  })
 }
 
 async function exportTemplate() {
@@ -230,29 +286,50 @@ async function importTemplate(event: Event) {
   finally { (event.target as HTMLInputElement).value = '' }
 }
 
-async function previewImport() {
+async function previewImport(infer = false) {
+  if (busy.value && infer) return
   if (!selectedProjectId.value || (importMode.value === 'json' && !payloadText.value.trim()) || (importMode.value === 'online' && !onlineURL.value.trim())) { message.warning('请选择项目并填写数据来源'); return }
   busy.value = true
   templateMissing.value = false
   try {
+    preview.value = undefined
+    const draft = manualTemplateDraft.value || currentFields() !== savedFields.value
     const body = {
-      templateId: selectedTemplateId.value || 0,
-      config: selectedTemplateId.value || (projectTemplates.value.length && !manualTemplateDraft.value) ? undefined : templateConfig(),
-      payload: parseJSON(payloadText.value, '响应内容'), sourceType: scene.value, scope: scope.value, roleLabel: roleLabel.value,
+      infer, templateId: draft ? 0 : selectedTemplateId.value || 0,
+      config: draft ? templateConfig() : undefined,
+      payload: importMode.value === 'json' ? parseJSON(payloadText.value, '响应内容') : undefined, sourceType: scene.value, scope: scope.value, roleLabel: roleLabel.value,
     }
     if (importMode.value === 'online') {
       preview.value = (await api.post(`/analysis/projects/${selectedProjectId.value}/route-imports/fetch`, {
         url: onlineURL.value, method: onlineMethod.value, headers: parseJSON(onlineHeaders.value || '{}', 'Header'),
         body: onlineMethod.value === 'POST' && onlineBody.value.trim() ? parseJSON(onlineBody.value, '请求 Body') : undefined,
-        templateId: selectedTemplateId.value || 0, sourceType: scene.value, scope: scope.value, roleLabel: roleLabel.value,
+        infer, templateId: body.templateId, config: body.config, sourceType: scene.value, scope: scope.value, roleLabel: roleLabel.value,
       })).data
     } else {
       preview.value = (await api.post(`/analysis/projects/${selectedProjectId.value}/route-imports/preview`, body)).data
     }
+    const result = preview.value
+    if (result) {
+      result.warnings ??= []
+      result.globalPermissions ??= []
+      result.roles ??= []
+      result.routes.forEach(route => { route.permissions ??= [] })
+    }
+    if (infer && result?.suggestion) {
+      const previousScene = scene.value
+      const path = result.suggestion.routeListPath
+      resetTemplate((selectedProject.value?.name || '项目') + ' · ' + (path || '根数组'))
+      scene.value = previousScene
+      loadTemplateConfig(JSON.stringify(result.suggestion))
+      preview.value = result
+      message.success('已生成模板草稿并解析 ' + result.routes.length + ' 条路由，请确认后保存')
+      return
+    }
     if (preview.value?.matchedTemplateId && !selectedTemplateId.value) {
       const matched = templates.value.find(item => item.id === preview.value?.matchedTemplateId)
       if (matched) {
-        selectedTemplateId.value = matched.id; templateName.value = matched.name; scene.value = matched.scene; loadTemplateConfig(matched.config)
+        chooseTemplate(matched)
+        preview.value = result
       }
     }
     message.success(`成功解析 ${preview.value?.routes.length || 0} 条路由`)
@@ -287,18 +364,21 @@ async function commitImport() {
   finally { busy.value = false }
 }
 
-function resetTemplate() {
+function resetTemplate(name = '') {
+  templateSearch.value = ''
+  scene.value = 'login_response'
   selectedTemplateId.value = undefined
-  templateName.value = '新解析模板'
+  templateName.value = name
   Object.assign(templateForm, createDefaultTemplateForm())
   preview.value = undefined
   templateMissing.value = false
   manualTemplateDraft.value = true
+  savedFields.value = currentFields()
 }
 
 function removeProject(project: Project) {
   Modal.confirm({ title: `删除“${project.name}”？`, content: '该项目的模板、路由快照和标准化结果会一起删除。', okText: '删除', okType: 'danger', cancelText: '取消', async onOk() {
-    await api.delete(`/analysis/projects/${project.id}`); selectedProjectId.value = undefined; await loadProjects(); message.success('项目已删除')
+    await api.delete(`/analysis/projects/${project.id}`); selectedProjectId.value = undefined; autoMatch(); await loadProjects(); message.success('项目已删除')
   }})
 }
 
@@ -320,6 +400,7 @@ async function removeSnapshot(snapshot: Snapshot) {
   await loadProjectData(); message.success('历史快照已删除')
 }
 
+savedFields.value = currentFields()
 onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
 </script>
 
@@ -348,16 +429,26 @@ onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
 
       <div class="analysis-grid">
         <section class="analysis-panel">
-          <header><div><strong>1. 解析模板</strong><small>未手工选择时按默认、项目、全局模板自动匹配</small></div><div class="template-actions"><a-button @click="typeScriptOpen = true"><CodeOutlined />从 TypeScript 生成</a-button><a-button @click="templateImportInput?.click()"><UploadOutlined />导入</a-button><a-button @click="resetTemplate"><PlusOutlined />新增模板</a-button><input ref="templateImportInput" hidden type="file" accept="application/json,.json" @change="importTemplate" /></div></header>
-          <div class="template-chips"><button v-for="item in projectTemplates" :key="item.id" :class="{ active: selectedTemplateId === item.id }" @click="chooseTemplate(item)">{{ item.name }}<small>v{{ item.version }}</small></button></div>
-          <label><span>模板名称</span><a-input v-model:value="templateName" /></label>
+          <header><div><strong>1. 解析模板</strong><small>定义如何从登录或菜单响应中提取路由、组件、角色和权限。仅扫描源码时可跳过。</small></div></header>
+          <div class="template-actions">
+            <a-select class="template-picker" show-search :filter-option="false" :options="templateOptions"
+              :value="selectedTemplateId ?? (manualTemplateDraft ? undefined : 0)" :search-value="templateSearch"
+              :placeholder="templateName || '新模板草稿'" @search="templateSearch = $event" @select="selectTemplate"
+              @dropdown-visible-change="(open: boolean) => { if (!open) templateSearch = '' }" />
+            <a-button type="primary" :loading="busy" @click="previewImport(true)"><CodeOutlined />从 JSON 生成</a-button>
+            <a-button title="导入模板 JSON 文件" @click="templateImportInput?.click()"><UploadOutlined />导入</a-button>
+            <a-button @click="resetTemplate()"><PlusOutlined />新增</a-button>
+            <input ref="templateImportInput" hidden type="file" accept="application/json,.json" @change="importTemplate" />
+          </div>
+          <small>共 {{ projectTemplates.length }} 个模板 · 搜索无匹配时可新增 · <a-button type="link" size="small" @click="typeScriptOpen = true">从 TypeScript 生成</a-button></small>
+          <label><span>模板名称</span><a-input v-model:value="templateName" placeholder="请输入模板名称" /></label>
           <div class="analysis-pair"><label><span>响应场景</span><select v-model="scene"><option value="login_response">登录响应</option><option value="route_response">路由响应</option></select></label><label><span>数据范围</span><select v-model="scope"><option value="role_scoped">当前角色可见</option><option value="full">全量配置</option></select></label></div>
           <label><span>角色说明（可选）</span><a-input v-model:value="roleLabel" placeholder="例如：admin" /></label>
           <div class="template-config">
             <div class="template-config-title"><strong>字段映射配置</strong><small>多个候选字段请用英文逗号分隔，系统会按从左到右的顺序匹配。</small></div>
             <div class="template-config-table">
               <div class="template-config-head"><span>配置项</span><span>字段路径 / 候选字段</span></div>
-              <label><span><strong>路由列表路径<i>必填</i></strong><small>从响应根节点找到路由数组，例如 data.menus；根节点就是数组时留空。</small></span><a-input v-model:value="templateForm.routeListPath" placeholder="data.menus" /></label>
+              <label><span><strong>路由列表路径</strong><small>从响应根节点找到路由数组，例如 data.menus；根节点就是数组时留空。</small></span><a-input v-model:value="templateForm.routeListPath" placeholder="data.menus" /></label>
               <label><span><strong>子路由字段<i>必填</i></strong><small>递归读取子菜单或子路由的字段名称。</small></span><a-input v-model:value="templateForm.children" placeholder="children, routes, items" /></label>
               <label><span><strong>路由地址<i>必填</i></strong><small>页面访问地址，是判断有效路由的必要字段。</small></span><a-input v-model:value="templateForm.path" placeholder="path, url, routePath" /></label>
               <label><span><strong>路由 ID</strong><small>路由的稳定唯一标识；没有时自动使用路由地址。</small></span><a-input v-model:value="templateForm.routeId" placeholder="id, routeId, menuId" /></label>
@@ -372,12 +463,12 @@ onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
               <label><span><strong>默认启用状态</strong><small>响应没有状态字段时，是否默认视为启用。</small></span><a-switch v-model:checked="templateForm.defaultEnabled" checked-children="启用" un-checked-children="禁用" /></label>
             </div>
           </div>
-          <div class="template-operations"><a-button type="primary" @click="saveTemplate().catch(error => message.error(messageOf(error)))"><SaveOutlined />保存模板</a-button><a-button :disabled="!selectedTemplateId" @click="setDefaultTemplate"><StarFilled v-if="selectedProject?.defaultTemplateId === selectedTemplateId" /><StarOutlined v-else />设为默认</a-button><a-button :disabled="!selectedTemplateId" @click="copyTemplate"><CopyOutlined />复制</a-button><a-button :disabled="!selectedTemplateId" @click="exportTemplate"><DownloadOutlined />导出</a-button><a-button danger :disabled="!selectedTemplateId" @click="deleteTemplate"><DeleteOutlined />删除</a-button></div>
+          <div class="template-operations"><a-button type="primary" @click="saveTemplate().catch(error => message.error(messageOf(error)))"><SaveOutlined />{{ selectedTemplate ? (selectedTemplate.projectId ? '保存修改' : '另存为项目模板') : '保存新模板' }}</a-button><a-button :disabled="!selectedTemplateId" @click="setDefaultTemplate"><StarFilled v-if="selectedProject?.defaultTemplateId === selectedTemplateId" /><StarOutlined v-else />设为默认</a-button><a-button :disabled="!selectedTemplateId" @click="copyTemplate"><CopyOutlined />复制</a-button><a-button :disabled="!selectedTemplateId" @click="exportTemplate"><DownloadOutlined />导出</a-button><a-button danger :disabled="!selectedTemplate?.projectId" @click="deleteTemplate"><DeleteOutlined />删除</a-button></div>
         </section>
 
         <section class="analysis-panel">
-          <header><div><strong>2. 数据来源</strong><small>粘贴 JSON，或携带临时 Header 在线请求</small></div><a-radio-group v-model:value="importMode" button-style="solid"><a-radio-button value="json">手工 JSON</a-radio-button><a-radio-button value="online">在线请求</a-radio-button></a-radio-group></header>
-          <a-alert v-if="templateMissing" type="warning" show-icon message="当前 JSON 没有匹配的模板" description="请点击“新增模板”，调整路由列表路径和字段映射后重新预览。" />
+          <header><div><strong>2. 数据来源</strong><small>提供实际登录或菜单响应，预览解析结果，确认后保存路由快照</small></div><a-radio-group v-model:value="importMode" button-style="solid"><a-radio-button value="json">手工 JSON</a-radio-button><a-radio-button value="online">在线请求</a-radio-button></a-radio-group></header>
+          <a-alert v-if="templateMissing" type="warning" show-icon message="当前 JSON 没有匹配的模板" description="可根据当前响应自动生成模板，或手动新增。"><template #action><a-button @click="resetTemplate()">新增模板</a-button></template></a-alert>
           <template v-if="importMode === 'json'"><label><span>粘贴响应内容</span><a-textarea v-model:value="payloadText" :rows="20" class="analysis-code-input" placeholder="在此粘贴 JSON；Token 和用户信息不会保存" spellcheck="false" /></label></template>
           <div v-else class="online-route-form">
             <a-alert type="info" show-icon message="敏感数据仅用于当次请求" description="Header、Cookie、Token、请求 Body 和原始响应不会写入数据库或日志。确认快照时会重新请求一次。" />
@@ -386,7 +477,8 @@ onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
             <label><span>Header JSON</span><a-textarea v-model:value="onlineHeaders" :rows="6" class="analysis-code-input" placeholder='{"Authorization":"Bearer ..."}' spellcheck="false" /></label>
             <label v-if="onlineMethod === 'POST'"><span>请求 Body JSON（可选）</span><a-textarea v-model:value="onlineBody" :rows="5" class="analysis-code-input" placeholder='{"tenantId":1001}' spellcheck="false" /></label>
           </div>
-          <a-button type="primary" size="large" block :loading="busy" @click="previewImport"><SearchOutlined />解析并预览</a-button>
+          <a-button size="large" block :loading="busy" @click="previewImport(true)"><CodeOutlined />根据当前响应生成模板并预览</a-button>
+          <a-button type="primary" size="large" block :loading="busy" @click="previewImport()"><SearchOutlined />解析并预览</a-button>
         </section>
       </div>
 

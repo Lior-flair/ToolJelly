@@ -297,7 +297,9 @@ button:focus-visible,
 .manual-route-mapping p { margin: 8px 0 0; }
 .analysis-panel, .analysis-preview, .analysis-snapshots { padding: 18px; border: 1px solid var(--border); border-radius: 16px; background: rgba(255,255,255,.02); }
 .analysis-panel > header, .analysis-preview > header { display: flex; margin-bottom: 15px; align-items: center; justify-content: space-between; gap: 12px; }
-.template-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.template-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.template-actions .template-picker { flex: 1 1 220px; min-width: 0; }
+.template-actions + small { color: var(--quiet); }
 .template-operations { display: flex; flex-wrap: wrap; gap: 8px; }
 .analysis-panel header strong, .analysis-preview header strong, .analysis-snapshots header strong { font-size: 16px; }
 .analysis-panel header small, .analysis-preview header small, .analysis-snapshots header small { margin-top: 3px; color: var(--quiet); font-size: 12px; }

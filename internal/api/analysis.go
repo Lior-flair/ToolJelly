@@ -198,15 +198,21 @@ func (a *API) deleteAnalysisTemplate(c *gin.Context) {
 		fail(c, http.StatusConflict, "template is used by route snapshots")
 		return
 	}
-	result := a.DB.Delete(&model.RouteParseTemplate{}, id)
-	if result.Error != nil {
-		fail(c, http.StatusInternalServerError, result.Error.Error())
+	err := a.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.AnalysisProject{}).Where("default_template_id = ?", id).Update("default_template_id", nil).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&model.RouteParseTemplate{}, id).Error
+	})
+	if err != nil {
+		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"deleted": true})
 }
 
 type routeParseInput struct {
+	Infer      bool            `json:"infer"`
 	TemplateID uint            `json:"templateId"`
 	Config     json.RawMessage `json:"config"`
 	Payload    json.RawMessage `json:"payload"`
@@ -241,6 +247,27 @@ func (a *API) parseRouteInput(input routeParseInput) (analysiscore.Result, uint,
 	return result, templateID, err
 }
 
+func previewInferredTemplate(c *gin.Context, raw json.RawMessage) {
+	var payload any
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.UseNumber()
+	if !json.Valid(raw) || decoder.Decode(&payload) != nil {
+		fail(c, 400, "响应不是有效 JSON")
+		return
+	}
+	config, err := analysiscore.InferTemplate(payload)
+	if err != nil {
+		fail(c, 422, err.Error())
+		return
+	}
+	result, err := analysiscore.Parse(config, payload)
+	if err != nil {
+		fail(c, 422, err.Error())
+		return
+	}
+	c.JSON(200, gin.H{"suggestion": config, "routes": result.Routes, "globalPermissions": result.GlobalPermissions, "roles": result.Roles, "warnings": result.Warnings})
+}
+
 func (a *API) previewRouteImport(c *gin.Context) {
 	var input routeParseInput
 	if c.ShouldBindJSON(&input) != nil {
@@ -250,6 +277,10 @@ func (a *API) previewRouteImport(c *gin.Context) {
 	var result analysiscore.Result
 	var templateID uint
 	var err error
+	if input.Infer {
+		previewInferredTemplate(c, input.Payload)
+		return
+	}
 	if input.TemplateID == 0 && len(input.Config) == 0 && c.Param("projectId") != "" {
 		projectID, paramOK := uintParam(c, "projectId")
 		if !paramOK {

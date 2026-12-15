@@ -181,6 +181,17 @@ func TestAnalysisRouteImportFlow(t *testing.T) {
 	if routesResponse.Code != http.StatusOK || !bytes.Contains(routesResponse.Body.Bytes(), []byte(`"path":"/online"`)) {
 		t.Fatalf("routes query failed: %d %s", routesResponse.Code, routesResponse.Body.String())
 	}
+	var duplicate model.RouteParseTemplate
+	decodeResponse(t, copyResponse.Body.Bytes(), &duplicate)
+	set := requestJSON(router, http.MethodPut, fmt.Sprintf("/api/analysis/projects/%d/default-template", project.ID), token, gin.H{"templateId": duplicate.ID})
+	if set.Code != 200 {
+		t.Fatal(set.Body.String())
+	}
+	deleted := requestJSON(router, http.MethodDelete, fmt.Sprintf("/api/analysis/templates/%d", duplicate.ID), token, nil)
+	var refreshed model.AnalysisProject
+	if deleted.Code != 200 || database.First(&refreshed, project.ID).Error != nil || refreshed.DefaultTemplateID != nil {
+		t.Fatal("deleted template remained default", deleted.Body.String())
+	}
 }
 
 func decodeResponse(t *testing.T, body []byte, destination any) {
