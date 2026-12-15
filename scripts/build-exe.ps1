@@ -3,7 +3,7 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $web = Join-Path $root "web"
 $embedded = Join-Path $root "internal\frontend\dist"
-$output = Join-Path $root "bin\zero-devops-shell.exe"
+$output = Join-Path $root "bin\ToolJelly.exe"
 $nodeVersion = "v22.20.0"
 $nodeRuntime = Join-Path $root "internal\api\runtime\node-win-x64.zip"
 # nodejs.org/dist/v22.20.0/SHASUMS256.txt, node-v22.20.0-win-x64.zip
@@ -132,7 +132,7 @@ try {
     Invoke-BuildStep 'Source scanner' { & $nodeExe (Join-Path $root 'scanner\build.mjs') }
     Build-WebApplication
     Invoke-BuildStep 'Go tests' { & go.exe test ./... }
-    $binary = Join-Path $stage 'zero-devops-shell.exe'
+    $binary = Join-Path $stage 'ToolJelly.exe'
     Invoke-BuildStep 'Windows executable' { & go.exe build -trimpath -ldflags="-s -w -H=windowsgui -X main.version=$Version" -o $binary ./cmd/server }
     $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($binary))
     try {
@@ -149,12 +149,9 @@ try {
     } else {
         [IO.File]::Move($binary, $output)
     }
-    # Keep the legacy filename for installed clients and existing update URLs.
-    $portable = Join-Path $root 'bin\ToolJelly.exe'
-    Copy-Item -LiteralPath $output -Destination $portable -Force
-    $artifact = Get-Item -LiteralPath $portable
-    Write-Host "Built $portable ($([Math]::Round($artifact.Length / 1MB, 2)) MB)"
-    Write-Host "SHA256: $((Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash)"
+    $artifact = Get-Item -LiteralPath $output
+    Write-Host "Built $output ($([Math]::Round($artifact.Length / 1MB, 2)) MB)"
+    Write-Host "SHA256: $((Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash)"
 } finally {
     Pop-Location
     foreach ($name in $before.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name], 'Process') }
