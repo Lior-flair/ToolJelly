@@ -4,7 +4,13 @@ import { message } from 'ant-design-vue'
 import { ApiOutlined, FileTextOutlined, LinkOutlined, SearchOutlined } from '@ant-design/icons-vue'
 import { api, messageOf } from '../../api'
 
-const props = defineProps<{ projectId: number }>()
+const props = defineProps<{ projectId: number; revision: number; pending: boolean; busy: boolean }>()
+const emit = defineEmits<{ scan: [] }>()
+function search() {
+  if (props.busy || loading.value) return
+  if (props.pending) emit('scan')
+  else load()
+}
 type Mode = 'apis' | 'pages' | 'routes'
 const mode = ref<Mode>('apis')
 const query = ref('')
@@ -38,6 +44,7 @@ async function openDetail(row: any) {
 
 watch(() => props.projectId, load)
 watch(mode, load)
+watch(() => props.revision, load)
 onMounted(load)
 </script>
 
@@ -46,8 +53,10 @@ onMounted(load)
     <summary><span><ApiOutlined /><span><strong>接口影响查询</strong><small>接口、页面和路由双向查询，展示最短依赖链与源码证据</small></span></span><span v-if="summary?.ready">{{ summary.endpoints }} 接口 · {{ summary.pages }} 页面 · {{ summary.routeLinks }} 路由关联 · {{ new Date(summary.scannedAt).toLocaleString() }}</span></summary>
     <div class="api-explorer-body">
       <div class="api-explorer-tabs"><button :class="{ active: mode === 'apis' }" @click="mode = 'apis'"><ApiOutlined />接口</button><button :class="{ active: mode === 'pages' }" @click="mode = 'pages'"><FileTextOutlined />页面</button><button :class="{ active: mode === 'routes' }" @click="mode = 'routes'"><LinkOutlined />路由</button></div>
-      <div class="api-search-row"><a-input v-model:value="query" allow-clear :placeholder="mode === 'apis' ? '输入接口路径，例如 /api/users' : mode === 'pages' ? '输入页面文件路径' : '输入路由、名称或组件'" @press-enter="load"><template #prefix><SearchOutlined /></template></a-input><a-select v-if="mode === 'apis'" v-model:value="method" allow-clear placeholder="方法" :options="['GET','POST','PUT','PATCH','DELETE'].map(value => ({ value }))" /><a-select v-if="mode === 'apis'" v-model:value="status" allow-clear placeholder="状态" :options="[{value:'active',label:'有效'},{value:'conditional',label:'条件调用'},{value:'commented',label:'注释'},{value:'unresolved',label:'动态未解析'}]" /><a-button type="primary" :loading="loading" @click="load">查询</a-button></div>
-      <a-alert v-if="!summary?.ready" type="info" show-icon message="还没有可查询的源码扫描结果" description="请先展开“源码静态扫描”，上传项目 ZIP 或文件夹。" />
+      <div class="api-search-row"><a-input v-model:value="query" allow-clear :placeholder="mode === 'apis' ? '输入接口路径，例如 /api/users' : mode === 'pages' ? '输入页面文件路径' : '输入路由、名称或组件'" @press-enter="search"><template #prefix><SearchOutlined /></template></a-input><a-select v-if="mode === 'apis'" v-model:value="method" allow-clear placeholder="方法" :options="['GET','POST','PUT','PATCH','DELETE'].map(value => ({ value }))" /><a-select v-if="mode === 'apis'" v-model:value="status" allow-clear placeholder="状态" :options="[{value:'active',label:'有效'},{value:'conditional',label:'条件调用'},{value:'commented',label:'注释'},{value:'unresolved',label:'动态未解析'}]" /><a-button type="primary" :loading="loading || busy" @click="search">{{ pending ? '扫描并查询' : '查询' }}</a-button></div>
+      <a-alert v-if="busy || pending" type="info" show-icon
+        :message="busy ? '正在选择或扫描源码，完成后自动查询' : '已选择 ZIP，点击「扫描并查询」即可查看结果'" />
+      <a-alert v-else-if="!summary?.ready" type="info" show-icon :message="loading ? '正在读取扫描结果…' : '请先在「源码静态扫描」中选择本机目录或 ZIP'" />
       <div v-else class="api-explorer-layout">
         <div class="api-result-list">
           <a-empty v-if="!rows.length" description="没有符合条件的结果" />

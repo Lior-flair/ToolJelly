@@ -14,7 +14,7 @@ func TestSourceScannerFindsAPIsRoutesPagesAndComments(t *testing.T) {
 		t.Skip("Node.js is not available")
 	}
 	task := t.TempDir()
-	source := filepath.Join(task, "source")
+	source := filepath.Join(t.TempDir(), "本地 source")
 	if err := os.MkdirAll(filepath.Join(source, "src", "views"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -44,6 +44,15 @@ isFeatureEnabled('new-users')
 	result, err := executeSourceScanner(context.Background(), task, source)
 	if err != nil {
 		t.Fatal(err)
+	}
+	cleanupUploadDirectory(task)
+	content, readErr := os.ReadFile(filepath.Join(source, "src", "views", "Users.vue"))
+	if readErr != nil || string(content) != page {
+		t.Fatal("local source changed after cleanup", readErr)
+	}
+	entries, readErr := os.ReadDir(source)
+	if readErr != nil || len(entries) != 2 {
+		t.Fatal("unexpected files in local source", entries, readErr)
 	}
 	if len(result.Units) != 2 || len(result.Usages) != 2 || len(result.Routes) != 1 || len(result.Permissions) != 3 || len(result.Dependencies) != 2 {
 		t.Fatalf("unexpected scanner result: units=%d usages=%d routes=%d permissions=%d dependencies=%d warnings=%v", len(result.Units), len(result.Usages), len(result.Routes), len(result.Permissions), len(result.Dependencies), result.Warnings)

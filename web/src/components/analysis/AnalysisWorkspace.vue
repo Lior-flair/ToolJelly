@@ -7,6 +7,8 @@ import { inferTemplateFromTypeScript, type TypeScriptSuggestion } from './tsTemp
 import SourceScanPanel from './SourceScanPanel.vue'
 import APIExplorer from './APIExplorer.vue'
 
+const scanPanel = ref<InstanceType<typeof SourceScanPanel>>()
+const scanRevision = ref(0)
 type Project = { id: number; name: string; key: string; stack: string; defaultTemplateId?: number; allowedHosts?: string }
 type Template = { id: number; projectId?: number; name: string; scene: string; config: string; version: number }
 type ParsedRoute = { externalId: string; parentExternalId: string; name: string; path: string; componentKey: string; permissions: string[]; enabled: boolean }
@@ -339,8 +341,10 @@ onMounted(() => loadProjects().catch(error => message.error(messageOf(error))))
     <main v-if="selectedProject" class="analysis-main">
       <header class="analysis-heading"><div><small>ROUTE & PERMISSION IMPORT</small><h2>{{ selectedProject.name }}</h2><p>粘贴登录响应或路由响应，通过通用模板提取路由和权限；原始响应不会保存。</p></div><span v-if="snapshots[0]"><CheckCircleFilled />当前 {{ snapshots[0].routeCount }} 条路由</span></header>
 
-      <SourceScanPanel :project-id="selectedProject.id" />
-      <APIExplorer :project-id="selectedProject.id" />
+      <SourceScanPanel :key="selectedProject.id" ref="scanPanel" :project-id="selectedProject.id" @completed="scanRevision++" />
+      <APIExplorer :project-id="selectedProject.id" :revision="scanRevision"
+        :pending="!!scanPanel?.archive" :busy="!!scanPanel?.busy"
+        @scan="scanPanel?.runScan()" />
 
       <div class="analysis-grid">
         <section class="analysis-panel">

@@ -20,7 +20,9 @@ function findProjectRoot(directory, depth = 0) {
 const root = findProjectRoot(inputRoot)
 const aliases = new Map([['@', 'src']])
 try {
-  const raw = fs.readFileSync(path.join(root, 'tsconfig.json'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/,\s*([}\]])/g, '$1')
+  const configPath = path.join(root, 'tsconfig.json')
+  if (!fs.lstatSync(configPath).isFile()) throw new Error('not a regular file')
+  const raw = fs.readFileSync(configPath, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/,\s*([}\]])/g, '$1')
   const config = JSON.parse(raw)
   for (const [key, values] of Object.entries(config.compilerOptions?.paths || {})) {
     const prefix = key.replace(/\/\*$/, '')
@@ -34,7 +36,7 @@ function walk(directory) {
     if (ignored.has(entry.name)) continue
     const target = path.join(directory, entry.name)
     if (entry.isDirectory()) walk(target)
-    else if (extensions.has(path.extname(entry.name).toLowerCase())) files.push(target)
+    else if (entry.isFile() && extensions.has(path.extname(entry.name).toLowerCase())) files.push(target)
     if (files.length > 50000) throw new Error('source contains more than 50000 scannable files')
   }
 }

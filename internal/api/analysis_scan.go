@@ -197,17 +197,57 @@ func (a *API) runAnalysisScan(c *gin.Context) {
 	}
 	var input struct {
 		UploadID string `json:"uploadId"`
+		Local    bool   `json:"local"`
 	}
-	if c.ShouldBindJSON(&input) != nil || input.UploadID == "" {
-		fail(c, http.StatusBadRequest, "uploadId is required")
+	if c.ShouldBindJSON(&input) != nil || input.Local == (input.UploadID != "") {
+		fail(c, 400, "choose local scan or uploadId")
 		return
 	}
-	session, err := a.takeAnalysisUpload(projectID, input.UploadID)
-	if err != nil {
-		fail(c, http.StatusBadRequest, err.Error())
-		return
+	var taskDir string
+	var files []stagedArtifact
+	var sourceRoot string
+	var err error
+	if input.Local {
+		var count int64
+		a.DB.Model(&model.AnalysisProject{}).Where("id = ?", projectID).Count(&count)
+		if count == 0 {
+			fail(c, 404, "project not found")
+			return
+		}
+		output, pickErr := mediaPowerShell(c.Request.Context(), strings.Replace(folderPicker, "__DESCRIPTION__", "选择前端项目目录，确认后立即开始本地只读扫描。", 1)).Output()
+		if pickErr != nil {
+			fail(c, 500, "无法打开 Windows 目录选择器")
+			return
+		}
+		sourceRoot = strings.TrimPrefix(string(output), "\ufeff")
+		if sourceRoot == "" {
+			c.Status(http.StatusNoContent)
+			return
+		}
+		info, statErr := os.Stat(sourceRoot)
+		if statErr != nil || !info.IsDir() || !filepath.IsAbs(sourceRoot) {
+			fail(c, 400, "无法读取所选目录")
+			return
+		}
+		// Only the private task directory may be written to or cleaned up.
+		var createErr error
+		taskDir, createErr = os.MkdirTemp("", "zds-local-scan-")
+		if createErr != nil {
+			fail(c, 500, "无法创建扫描工作目录")
+			return
+		}
+
+	} else {
+		session, err := a.takeAnalysisUpload(projectID, input.UploadID)
+		if err != nil {
+			fail(c, 400, err.Error())
+			return
+		}
+		taskDir = session.Directory
+		files = session.Files
+		sourceRoot = taskDir
 	}
-	defer cleanupUploadDirectory(session.Directory)
+	defer cleanupUploadDirectory(taskDir)
 	scan := model.AnalysisScan{ProjectID: projectID, Status: "running", CreatedAt: time.Now()}
 	if err := a.DB.Create(&scan).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
@@ -230,24 +270,28 @@ func (a *API) runAnalysisScan(c *gin.Context) {
 		a.DB.Model(&scan).Updates(map[string]any{"status": "error", "error_message": message, "completed_at": &now})
 		emit(taskEvent{Type: "stage", Stage: stage, Status: "error", Message: message})
 	}
-	emit(taskEvent{Type: "stage", Stage: "extract", Status: "running", Message: "正在安全准备只读源码"})
-	sourceRoot := session.Directory
-	for _, file := range session.Files {
-		if strings.EqualFold(filepath.Ext(file.RelativePath), ".zip") {
-			sourceRoot = filepath.Join(session.Directory, "source")
-			err = extractZIPSecurelyWithProgress(file.LocalPath, sourceRoot, func(current, total, loaded, totalBytes int64, currentPath string) {
-				emit(taskEvent{Type: "progress", Stage: "extract", Status: "running", Current: current, Total: total, LoadedBytes: loaded, TotalBytes: totalBytes, Path: currentPath})
-			})
-			if err != nil {
-				failScan("extract", err)
-				return
+	if !input.Local {
+		emit(taskEvent{Type: "stage", Stage: "extract", Status: "running", Message: "正在安全准备只读源码"})
+
+		for _, file := range files {
+			if strings.EqualFold(filepath.Ext(file.RelativePath), ".zip") {
+				sourceRoot = filepath.Join(taskDir, "source")
+				err = extractZIPSecurelyWithProgress(file.LocalPath, sourceRoot, func(current, total, loaded, totalBytes int64, currentPath string) {
+					emit(taskEvent{Type: "progress", Stage: "extract", Status: "running", Current: current, Total: total, LoadedBytes: loaded, TotalBytes: totalBytes, Path: currentPath})
+				})
+				if err != nil {
+					failScan("extract", err)
+					return
+				}
+				break
 			}
-			break
 		}
+		emit(taskEvent{Type: "stage", Stage: "extract", Status: "done", Message: "安全解压完成，未执行任何项目脚本"})
+	} else {
+		emit(taskEvent{Type: "stage", Stage: "prepare", Status: "done", Message: "本地目录：" + sourceRoot})
 	}
-	emit(taskEvent{Type: "stage", Stage: "extract", Status: "done", Message: "安全解压完成，未执行任何项目脚本"})
 	emit(taskEvent{Type: "stage", Stage: "scan", Status: "running", Message: "正在解析 Vue、TypeScript 和 JavaScript"})
-	result, err := executeSourceScanner(c.Request.Context(), session.Directory, sourceRoot)
+	result, err := executeSourceScanner(c.Request.Context(), taskDir, sourceRoot)
 	if err != nil {
 		failScan("scan", err)
 		return
@@ -258,7 +302,7 @@ func (a *API) runAnalysisScan(c *gin.Context) {
 		failScan("persist", err)
 		return
 	}
-	emit(taskEvent{Type: "stage", Stage: "persist", Status: "done", Message: "扫描结果已保存，临时源码即将删除"})
+	emit(taskEvent{Type: "stage", Stage: "persist", Status: "done", Message: "扫描结果已保存"})
 	emit(taskEvent{Type: "stage", Stage: "complete", Status: "done", Message: "源码扫描完成"})
 }
 

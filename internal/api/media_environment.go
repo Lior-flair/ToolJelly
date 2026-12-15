@@ -26,13 +26,13 @@ import (
 //go:embed install_media.ps1
 var mediaInstaller string
 
-const mediaPicker = `
+const folderPicker = `
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 Add-Type -AssemblyName System.Windows.Forms
 [System.Windows.Forms.Application]::EnableVisualStyles()
 $dialog = New-Object System.Windows.Forms.FolderBrowserDialog
-$dialog.Description = '选择安装目录。确定后将在新子目录中联网安装 Python、Whisper 和 FFmpeg。'
+$dialog.Description = '__DESCRIPTION__'
 $owner = New-Object System.Windows.Forms.Form
 $owner.TopMost = $true
 $owner.ShowInTaskbar = $false
@@ -152,7 +152,7 @@ func (a *API) runMediaInstall() {
 		a.mediaEnv.state = result
 		a.mediaEnv.Unlock()
 	}()
-	output, err := mediaPowerShell(ctx, mediaPicker).Output()
+	output, err := mediaPowerShell(ctx, strings.Replace(folderPicker, "__DESCRIPTION__", "选择安装目录。确定后将在新子目录中联网安装 Python、Whisper 和 FFmpeg。", 1)).Output()
 	if err != nil {
 		result.Error = "无法打开目录选择器，请检查 Windows PowerShell 是否可用"
 		return
