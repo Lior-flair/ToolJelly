@@ -29,7 +29,10 @@ func main() {
 }
 
 func run() error {
-	cfg := config.Load()
+	cfg, err := config.LoadInstalled()
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(cfg.DataDir, 0700); err != nil {
 		return fmt.Errorf("无法创建数据目录 %s：%w", cfg.DataDir, err)
 	}
