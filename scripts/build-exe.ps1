@@ -98,6 +98,8 @@ function Build-WebApplication {
     if (!(Test-Path -LiteralPath (Join-Path $fresh 'index.html') -PathType Leaf)) {
         throw 'Missing web entry point.'
     }
+    # Keep the QR notices at their original public URL in the embedded frontend.
+    Copy-Item -LiteralPath (Join-Path $root 'docs\QRCODE_UPSTREAM.md') -Destination (Join-Path $fresh 'tools\qrcode\UPSTREAM.md')
     # Swap complete trees so previous Vite chunks cannot be included by go:embed.
     $previous = Join-Path $stage 'previous-dist'
     if (Test-Path -LiteralPath $embedded) {
