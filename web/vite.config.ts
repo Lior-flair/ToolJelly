@@ -16,5 +16,5 @@ export default defineConfig({
       },
     },
   },
-  server: {host: '0.0.0.0', proxy: { '/api': process.env.ZDS_API_URL || 'http://127.0.0.1:8080' } },
+  server: {fs: { allow: ['.', '../assets'] }, host: '0.0.0.0', proxy: { '/api': process.env.ZDS_API_URL || 'http://127.0.0.1:8080' } },
 })

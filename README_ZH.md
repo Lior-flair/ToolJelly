@@ -1,10 +1,12 @@
-# Zero DevOps Shell
+<img src="assets/app.png" alt="ToolJelly" width="96" />
+
+# 工具冻 · ToolJelly
 
 [English](README.md) · 简体中文
 
-Zero DevOps Shell 是一款 Windows 桌面工具。连接服务器后，可以发布网站、管理 Nginx 配置。无需连接服务器，也可以分析前端源码、转写音视频、转换多语言文件和生成二维码。
+工具冻（ToolJelly）是一款 Windows 桌面工具。连接服务器后，可以发布网站、管理 Nginx 配置。无需连接服务器，也可以分析前端源码、转写音视频、转换多语言文件和生成二维码。
 
-**[下载最新稳定版（Windows x64 EXE）](https://github.com/Lior-flair/Zero-DevOps-Shell/releases/latest/download/zero-devops-shell.exe)** · [更新说明与全部下载文件](https://github.com/Lior-flair/Zero-DevOps-Shell/releases/latest)
+**[下载最新稳定版（Windows x64 EXE）](https://github.com/Lior-flair/ToolJelly/releases/latest/download/ToolJelly.exe)** · [更新说明与全部下载文件](https://github.com/Lior-flair/ToolJelly/releases/latest)
 
 ## 软件截图
 

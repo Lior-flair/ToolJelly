@@ -84,7 +84,30 @@ func installFrame(w webview.WebView) error {
 	def := common.NewProc("DefSubclassProc")
 	zoom := user32.NewProc("IsZoomed")
 	post := user32.NewProc("PostMessageW")
+	const (
+		wmBeginDrag     = 0x8000 + 0x5d
+		wmNCLButtonDown = 0x00a1
+		htCaption       = 2
+	)
+	releaseCapture := user32.NewProc("ReleaseCapture")
+	cursorPos := user32.NewProc("GetCursorPos")
+	buttonState := user32.NewProc("GetAsyncKeyState")
 	proc := syscall.NewCallback(func(h, msg, wp, lp, id, data uintptr) uintptr {
+		if msg == wmBeginDrag {
+			// WebView bindings can run off the window thread. Only the owning
+			// thread can release mouse capture and enter the native move loop.
+			if state, _, _ := buttonState.Call(1); state&0x8000 == 0 {
+				return 0
+			}
+			var point struct{ x, y int32 }
+			if ok, _, _ := cursorPos.Call(uintptr(unsafe.Pointer(&point))); ok == 0 {
+				return 0
+			}
+			pos := uintptr(uint16(point.x)) | uintptr(uint16(point.y))<<16
+			releaseCapture.Call()
+			sendMessage.Call(h, wmNCLButtonDown, htCaption, pos)
+			return 0
+		}
 		if msg == 0x83 && wp != 0 { // WM_NCCALCSIZE
 			if maximized, _, _ := zoom.Call(h); maximized != 0 {
 				rect := (*[4]int32)(unsafe.Pointer(lp))
@@ -114,7 +137,8 @@ func installFrame(w webview.WebView) error {
 				command = 0xf120
 			}
 		case "drag":
-			command = 0xf012
+			post.Call(hwnd, wmBeginDrag, 0, 0)
+			return maximized != 0
 		default:
 			directions := map[string]uintptr{"w": 1, "e": 2, "n": 3, "nw": 4, "ne": 5, "s": 6, "sw": 7, "se": 8}
 			direction, ok := directions[action]

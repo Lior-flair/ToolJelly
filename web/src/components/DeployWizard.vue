@@ -244,7 +244,7 @@ function updateOverall(stage: string, status: StageState, event?: DeployEvent) {
 
 async function toggleAdvanced() {
   advancedOpen.value = !advancedOpen.value
-  if (sessionStorage.getItem('adminToken') && advancedOpen.value && !npmCache.value) {
+  if (advancedOpen.value && !npmCache.value) {
     try { npmCache.value = (await api.get('/system/npm-cache')).data }
     catch (error) { message.error(messageOf(error)) }
   }

@@ -11,5 +11,4 @@ internal/frontend/dist/*
 .cache
 .tmp-chrome-qrcode
 .tmp-chrome-qrcode-2
-!bin/
-!bin/*
+/bin/

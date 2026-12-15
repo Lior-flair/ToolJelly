@@ -3,7 +3,9 @@ package api
 import (
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -30,8 +32,6 @@ type API struct {
 	uploads          map[string]*uploadSession
 	analysisUploadMu sync.Mutex
 	analysisUploads  map[string]*uploadSession
-	adminMu          sync.Mutex
-	sessions         map[string]time.Time
 	transcriptionMu  sync.Mutex
 	mediaTaskMu      sync.Mutex
 	mediaTaskCancels map[uint]func()
@@ -47,7 +47,6 @@ func New(database *gorm.DB, cipher *appcrypto.Cipher, manager *sshmanager.Manage
 	return &API{
 		DB: database, Cipher: cipher, SSH: manager,
 		checks: make(map[uint]nginxCheck), uploads: make(map[string]*uploadSession), analysisUploads: make(map[string]*uploadSession),
-		sessions: make(map[string]time.Time),
 	}
 }
 
@@ -56,12 +55,6 @@ func (a *API) Router() *gin.Engine {
 	r.Use(gin.Recovery(), gin.LoggerWithConfig(gin.LoggerConfig{SkipPaths: []string{"/api/health"}}))
 	r.GET("/api/health", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"ok": true}) })
 	api := r.Group("/api")
-	api.GET("/admin/status", a.adminStatus)
-	api.POST("/admin/setup", a.setupAdmin)
-	api.POST("/admin/login", a.loginAdmin)
-	api.POST("/admin/source-token", a.loginAdmin)
-	api.GET("/admin/verify", a.verifyAdmin)
-	api.POST("/admin/logout", a.logoutAdmin)
 	api.POST("/system/open-url", a.openExternalURL)
 	api.POST("/localization/export", a.exportLocalization)
 	api.POST("/localization/import", a.importLocalization)
@@ -80,23 +73,23 @@ func (a *API) Router() *gin.Engine {
 	api.POST("/servers/:id/connect", a.connectServer)
 	api.DELETE("/servers/:id/connect", a.disconnectServer)
 	api.GET("/servers/:id/nginx", a.listNginx)
-	api.GET("/servers/:id/nginx/files", a.admin(), a.listNginxFiles)
+	api.GET("/servers/:id/nginx/files", localTool, a.listNginxFiles)
 	api.PUT("/servers/:id/nginx/title", a.updateProjectTitle)
 	api.PUT("/servers/:id/nginx/root", a.updateRoot)
-	api.PUT("/servers/:id/nginx/files", a.admin(), a.saveNginxFile)
-	api.PUT("/servers/:id/nginx/server", a.admin(), a.saveNginxServerBlock)
-	api.PUT("/servers/:id/nginx/proxy", a.admin(), a.updateProxyLocation)
-	api.POST("/servers/:id/nginx/check", a.admin(), a.checkNginx)
-	api.POST("/servers/:id/nginx/reload", a.admin(), a.reloadNginx)
+	api.PUT("/servers/:id/nginx/files", localTool, a.saveNginxFile)
+	api.PUT("/servers/:id/nginx/server", localTool, a.saveNginxServerBlock)
+	api.PUT("/servers/:id/nginx/proxy", localTool, a.updateProxyLocation)
+	api.POST("/servers/:id/nginx/check", localTool, a.checkNginx)
+	api.POST("/servers/:id/nginx/reload", localTool, a.reloadNginx)
 	api.POST("/servers/:id/deploy/validate", a.validateDeployment)
 	api.POST("/servers/:id/deploy/suggest", a.suggestDeployment)
 	api.POST("/servers/:id/deploy/uploads", a.startUpload)
 	api.POST("/servers/:id/deploy/uploads/:uploadId/files", a.uploadFile)
 	api.DELETE("/servers/:id/deploy/uploads/:uploadId", a.cancelUpload)
 	api.POST("/servers/:id/deploy", a.deploy)
-	api.GET("/system/npm-cache", a.admin(), a.npmCacheStatus)
-	api.DELETE("/system/npm-cache", a.admin(), a.clearNPMCache)
-	analysis := api.Group("/analysis", a.admin())
+	api.GET("/system/npm-cache", localTool, a.npmCacheStatus)
+	api.DELETE("/system/npm-cache", localTool, a.clearNPMCache)
+	analysis := api.Group("/analysis", localTool)
 	analysis.GET("/projects", a.listAnalysisProjects)
 	analysis.POST("/projects", a.createAnalysisProject)
 	analysis.PUT("/projects/:projectId", a.updateAnalysisProject)
@@ -178,14 +171,24 @@ func (a *API) serveIndex(c *gin.Context) {
 	c.Data(http.StatusOK, "text/html; charset=utf-8", content)
 }
 
-func (a *API) admin() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if !a.validAdminSession(c.GetHeader("X-Admin-Token")) {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "valid administrator token required"})
-			return
-		}
-		c.Next()
+// Local developer tools do not require a password. Reject remote clients,
+// cross-origin browser calls and requests with a non-loopback Host.
+func localTool(c *gin.Context) {
+	r := c.Request
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	host := (&url.URL{Host: r.Host}).Hostname()
+	local := err == nil && net.ParseIP(peer).IsLoopback() && (strings.EqualFold(host, "localhost") || net.ParseIP(host).IsLoopback())
+	if origin := r.Header.Get("Origin"); origin != "" {
+		local = local && strings.EqualFold(origin, "http://"+r.Host)
 	}
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		local = false
+	}
+	if !local {
+		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "local access only"})
+		return
+	}
+	c.Next()
 }
 
 func idParam(c *gin.Context) (uint, bool) {

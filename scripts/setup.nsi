@@ -4,18 +4,19 @@ ManifestDPIAware true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 !include "x64.nsh"
-!define PRODUCT "Zero DevOps Shell"
+!define PRODUCT "ToolJelly"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ZeroDevOpsShell"
-Name "Zero DevOps Shell v${VERSION}"
-OutFile "..\bin\Zero-DevOps-Shell-Setup-v${VERSION}.exe"
-InstallDir "$LOCALAPPDATA\Programs\Zero DevOps Shell"
+Name "${PRODUCT} v${VERSION}"
+OutFile "..\bin\ToolJelly-Setup-v${VERSION}.exe"
+InstallDir "$LOCALAPPDATA\Programs\ToolJelly"
 Icon "..\assets\app.ico"
+UninstallIcon "..\assets\app.ico"
 SetCompressor /SOLID lzma
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
-VIAddVersionKey "FileDescription" "Zero DevOps Shell Setup"
-VIAddVersionKey "LegalCopyright" "Zero DevOps Shell"
+VIAddVersionKey "FileDescription" "ToolJelly Setup"
+VIAddVersionKey "LegalCopyright" "ToolJelly"
 Var DataDir
 Var PreviousDataDir
 
@@ -64,8 +65,8 @@ LangString ZdsEnvPath ${LANG_SIMPCHINESE} "环境变量 ZDS_DATA_DIR 指定了�
 LangString ZdsEnvPath ${LANG_ENGLISH} "ZDS_DATA_DIR specifies a different location. Unset it before reinstalling."
 LangString ZdsInstallFailed ${LANG_SIMPCHINESE} "安装失败。请先退出程序并检查安装目录权限。"
 LangString ZdsInstallFailed ${LANG_ENGLISH} "Installation failed. Close the app and check folder permissions."
-LangString ZdsCloseFirst ${LANG_SIMPCHINESE} "请先退出 Zero DevOps Shell。"
-LangString ZdsCloseFirst ${LANG_ENGLISH} "Close Zero DevOps Shell first."
+LangString ZdsCloseFirst ${LANG_SIMPCHINESE} "请先退出工具冻（ToolJelly）。"
+LangString ZdsCloseFirst ${LANG_ENGLISH} "Close ToolJelly first."
 
 Function .onInit
   !insertmacro MUI_LANGDLL_DISPLAY
@@ -109,7 +110,7 @@ install:
   SetOutPath "$INSTDIR"
   SetOverwrite on
   ClearErrors
-  File "..\bin\zero-devops-shell.exe"
+  File /oname=zero-devops-shell.exe "..\bin\ToolJelly.exe"
   IfErrors failed
   ClearErrors
   ExecWait '"$INSTDIR\zero-devops-shell.exe" --setup-migrate "$PreviousDataDir\." "$DataDir\."' $1

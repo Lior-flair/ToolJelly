@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import appIcon from '../../assets/app.ico'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
 import enUS from 'ant-design-vue/es/locale/en_US'
 import { locale, toggleLanguage, t } from './i18n'
@@ -16,7 +17,6 @@ import {
 } from '@ant-design/icons-vue'
 import { api, messageOf } from './api'
 import WebsiteManager from './components/WebsiteManager.vue'
-import DeveloperAuth from './components/DeveloperAuth.vue'
 import AnalysisWorkspace from './components/analysis/AnalysisWorkspace.vue'
 import DeveloperConsole from './components/DeveloperConsole.vue'
 import ServerManager from './components/ServerManager.vue'
@@ -30,11 +30,7 @@ const servers = ref<Server[]>([])
 const selectedServer = ref<Server>()
 const serverManagerOpen = ref(false)
 const loadingServers = ref(false)
-const developerAuthOpen = ref(false)
-const developerConfigured = ref(false)
-const developerUnlocked = ref(false)
 
-const authTarget = ref<'dev' | 'analysis'>('dev')
 const tools = computed(() => ([
   { key: 'analysis', title: t('前端源码分析'), icon: FileSearchOutlined, hint: t('扫描源码，查看页面、路由与接口的关联') },
   { key: 'media', title: t('音视频转文字'), icon: AudioOutlined, hint: t('识别音轨，复制或下载转写文本') },
@@ -69,7 +65,6 @@ function navigate(next: Page) {
   if (developer.value?.pending) return message.info(t('正在处理配置，请稍候'))
   if (developer.value?.dirty) return message.warning(t('请先保存或重置配置'))
   if (wizard.value?.busy) return message.warning(t('请先完成或取消发布'))
-  if (next === 'dev' || next === 'analysis') return openProtectedPage(next)
   if (next === 'servers' || (next === 'sites' && !selectedServer.value)) return openServerManager()
   page.value = next
   resetScroll()
@@ -78,7 +73,7 @@ function navigate(next: Page) {
 watchEffect(() => {
   document.documentElement.lang = locale.value
   document.querySelector('meta[name="description"]')?.setAttribute('content', t('网站发布、开发者配置与本地工具'))
-  document.title = 'Zero DevOps · ' + (current.value?.title || t('工作台'))
+  document.title = t('工具冻') + ' · ' + (current.value?.title || t('工作台'))
 })
 const dark = ref((localStorage.getItem('zero-theme') ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark')
 function toggleTheme() {
@@ -145,47 +140,12 @@ async function disconnect() {
   message.success(t('已断开服务器'))
 }
 
-async function restoreDeveloperSession() {
-  if (!sessionStorage.getItem('adminToken')) return
-  try {
-    await api.get('/admin/verify')
-    developerUnlocked.value = true
-  } catch {
-    sessionStorage.removeItem('adminToken')
-  }
-}
-
-async function openProtectedPage(target: 'dev' | 'analysis') {
-  authTarget.value = target
-  if (developerUnlocked.value) {
-    showProtectedPage()
-    return
-  }
-  try {
-    developerConfigured.value = (await api.get('/admin/status')).data.configured
-    developerAuthOpen.value = true
-  } catch (error) {
-    message.error(messageOf(error))
-  }
-}
-
-function showProtectedPage() {
-  page.value = authTarget.value
-  resetScroll()
-}
-
-function onDeveloperAuthenticated() {
-  developerUnlocked.value = true
-  showProtectedPage()
-}
-
 function openServerManager() {
   serverManagerOpen.value = true
 }
 
 onMounted(() => {
   loadServers()
-  restoreDeveloperSession()
 })
 </script>
 
@@ -195,14 +155,14 @@ onMounted(() => {
     <div class="app-shell" :class="{ home: page === 'home' }">
       <aside class="rail">
         <button class="wordmark" @click="navigate('home')">
-          <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="currentColor" rx="9"/><path d="M8 9H24L9 23H24M8 16H24" stroke="white" stroke-width="3" fill="none"/></svg>
-          Zero DevOps
+          <img :src="appIcon" width="32" height="32" alt="" draggable="false" />
+          {{ t('工具冻') }}
         </button>
         <nav :aria-label="t('主要功能')">
           <section v-for="group in groups" :key="group.name">
             <small>{{ group.name }}</small>
             <button v-for="item in group.items" :key="item.key" :aria-current="page === item.key ? 'page' : undefined" @click="navigate(item.key)">
-              <component :is="item.icon" />{{ item.key === 'dev' && developerUnlocked ? t('开发者工作台') : item.title }}
+              <component :is="item.icon" />{{ item.title }}
             </button>
           </section>
         </nav>
@@ -210,7 +170,7 @@ onMounted(() => {
       </aside>
       <div class="desk">
         <header class="command-bar">
-          <span>Zero DevOps　/　<b>{{ page === 'dev' ? t('开发者工作台') : current?.title }}</b><template v-if="wizard?.title">　/　{{ wizard.title }}</template></span>
+          <span>{{ t('工具冻') }}　/　<b>{{ page === 'dev' ? t('开发者工作台') : current?.title }}</b><template v-if="wizard?.title">　/　{{ wizard.title }}</template></span>
           <div class="bar-actions">
           <button type="button" class="theme-switch language-switch" :aria-label="locale === 'zh-CN' ? 'Switch to English' : '切换到中文'" @click="toggleLanguage">{{ locale === 'zh-CN' ? 'EN' : '中' }}</button>
           <button class="theme-switch" :title="dark ? t('切换到亮色') : t('切换到暗色')" :aria-label="dark ? t('切换到亮色') : t('切换到暗色')" @click="toggleTheme">
@@ -284,12 +244,6 @@ onMounted(() => {
         @connected="onConnected"
         @updated="onServerUpdated"
         @servers-changed="loadServers"
-      />
-      <DeveloperAuth
-        v-model:open="developerAuthOpen"
-        :configured="developerConfigured"
-        :analysis="authTarget === 'analysis'"
-        @authenticated="onDeveloperAuthenticated"
       />
     </div>
   </a-config-provider>

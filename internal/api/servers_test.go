@@ -51,7 +51,7 @@ func TestServerEdit(t *testing.T) {
 	}
 	router := New(db, cipher, sshmanager.New()).Router()
 	input := gin.H{"name": "demo", "ip": "example.test", "port": 22, "username": "alice", "password": "test-password"}
-	if w := requestJSON(router, http.MethodPost, "/api/servers", "", input); w.Code != 201 {
+	if w := requestJSON(router, http.MethodPost, "/api/servers", input); w.Code != 201 {
 		t.Fatal(w.Body)
 	}
 	input["name"] = "changed"
@@ -71,7 +71,7 @@ func TestServerEdit(t *testing.T) {
 	}
 	save := func() {
 		t.Helper()
-		w := requestJSON(router, http.MethodPut, "/api/servers/1", "", input)
+		w := requestJSON(router, http.MethodPut, "/api/servers/1", input)
 		if w.Code != 200 || strings.Contains(strings.ToLower(w.Body.String()), "password") {
 			t.Fatal("unexpected update response", w.Code)
 		}
@@ -79,12 +79,12 @@ func TestServerEdit(t *testing.T) {
 	save()
 	check("test-password")
 	input["ip"] = "other.test"
-	if w := requestJSON(router, http.MethodPut, "/api/servers/1", "", input); w.Code != 400 {
+	if w := requestJSON(router, http.MethodPut, "/api/servers/1", input); w.Code != 400 {
 		t.Fatal("credential reuse on changed host")
 	}
 	check("test-password")
 	input["ip"] = "example.test"
-	if w := requestJSON(router, http.MethodPut, "/api/servers/1?connect=true", "", input); w.Code != 400 {
+	if w := requestJSON(router, http.MethodPut, "/api/servers/1?connect=true", input); w.Code != 400 {
 		t.Fatal("retry without password")
 	}
 	input["password"] = "new-password"
@@ -93,7 +93,7 @@ func TestServerEdit(t *testing.T) {
 	if err := db.Model(&model.Server{}).Where("id = ?", 1).Update("encrypted_password", "invalid").Error; err != nil {
 		t.Fatal(err)
 	}
-	w := requestJSON(router, http.MethodPost, "/api/servers/1/connect", "", nil)
+	w := requestJSON(router, http.MethodPost, "/api/servers/1/connect", nil)
 	if w.Code != 422 || !strings.Contains(w.Body.String(), "credential_unavailable") {
 		t.Fatal(w.Code, w.Body)
 	}

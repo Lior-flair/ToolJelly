@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const repo = "Lior-flair/Zero-DevOps-Shell"
+const repo = "Lior-flair/ToolJelly"
 const apiURL = "https://api.github.com/repos/" + repo + "/releases/"
 
 var stable = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
@@ -99,7 +99,7 @@ func upgrade() (bool, error) {
 		return false, err
 	}
 	for _, a := range r.Assets {
-		if a.Name != "zero-devops-shell.exe" || a.ID <= 0 || len(a.Digest) != 71 {
+		if a.Name != "ToolJelly.exe" || a.ID <= 0 || len(a.Digest) != 71 {
 			continue
 		}
 		log.Printf("downloading %s", r.Tag)

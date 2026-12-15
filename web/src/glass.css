@@ -46,7 +46,7 @@ body {scrollbar-color:var(--border-strong) transparent}
 .rail nav button {border-radius:15px;color:var(--text);min-height:44px;transition:background .18s ease}
 .rail nav button[aria-current] {background:var(--shelf);box-shadow:var(--shadow);color:var(--accent)}
 .rail nav button[aria-current] .anticon {color:var(--accent)}
-.wordmark svg {color:#1575f5;filter:drop-shadow(0 3px 6px #196be83a)}
+.wordmark img {color:#1575f5;filter:drop-shadow(0 3px 6px #196be83a)}
 .command-bar {border:0;padding:8px var(--gutter);min-height:58px}
 .command-bar .bar-actions,.server-actions {display:flex;gap:10px;align-items:center}
 .theme-switch,.server-switch {display:flex;align-items:center;justify-content:center;cursor:pointer;background:var(--surface);border-radius:100px;color:var(--text);height:40px}
@@ -199,4 +199,16 @@ body {min-height:0;height:100dvh;overflow:hidden;padding-top:var(--frame-height)
   .desk {display:flex;flex-direction:column;min-height:0}
   .desk .command-bar {flex:none}
   .desk #main-content {width:100%;min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;margin:0 auto}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .frame-logo:hover, .wordmark:hover img, .wordmark:focus-visible img {
+    transform-origin: 50% 90%;
+    animation: jelly-bounce .5s ease-out;
+  }
+  @keyframes jelly-bounce {
+    25% { transform: scale(1.13, .87); }
+    52% { transform: scale(.93, 1.09) translateY(-2px); }
+    75% { transform: scale(1.04, .96); }
+  }
 }

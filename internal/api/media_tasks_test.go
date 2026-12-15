@@ -59,16 +59,16 @@ func TestMediaTaskHistoryAndCancellation(t *testing.T) {
 	if w.Code != http.StatusOK || len(list) != 1 || list[0].Text != "" || list[0].Progress != 42 {
 		t.Fatalf("unexpected history: %s", w.Body)
 	}
-	response := requestJSON(r, http.MethodGet, "/tasks/1", "", nil)
+	response := requestJSON(r, http.MethodGet, "/tasks/1", nil)
 	var detail model.MediaTask
 	_ = json.Unmarshal(response.Body.Bytes(), &detail)
 	if detail.Text != task.Text || detail.RecognizedSeconds != 42 {
 		t.Fatalf("partial text was lost: %s", response.Body)
 	}
-	if response := requestJSON(r, http.MethodPost, "/tasks/1/cancel", "", nil); response.Code != http.StatusAccepted || !cancelled {
+	if response := requestJSON(r, http.MethodPost, "/tasks/1/cancel", nil); response.Code != http.StatusAccepted || !cancelled {
 		t.Fatal("active task was not cancelled")
 	}
-	if response := requestJSON(r, http.MethodGet, "/tasks/9999", "", nil); response.Code != http.StatusNotFound {
+	if response := requestJSON(r, http.MethodGet, "/tasks/9999", nil); response.Code != http.StatusNotFound {
 		t.Fatalf("missing task status = %d", response.Code)
 	}
 

@@ -149,9 +149,12 @@ try {
     } else {
         [IO.File]::Move($binary, $output)
     }
-    $artifact = Get-Item -LiteralPath $output
-    Write-Host "Built $output ($([Math]::Round($artifact.Length / 1MB, 2)) MB)"
-    Write-Host "SHA256: $((Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash)"
+    # Keep the legacy filename for installed clients and existing update URLs.
+    $portable = Join-Path $root 'bin\ToolJelly.exe'
+    Copy-Item -LiteralPath $output -Destination $portable -Force
+    $artifact = Get-Item -LiteralPath $portable
+    Write-Host "Built $portable ($([Math]::Round($artifact.Length / 1MB, 2)) MB)"
+    Write-Host "SHA256: $((Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash)"
 } finally {
     Pop-Location
     foreach ($name in $before.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name], 'Process') }

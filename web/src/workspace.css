@@ -5,7 +5,7 @@
 .rail {position:sticky;top:0;align-self:start;flex-direction:column;align-items:stretch;height:100dvh;overflow:auto;background:var(--surface);border-right:1px solid var(--line);padding:0 14px}
 .rail button,.server-switch,.overview :where(button):not(.ant-btn) {background:none;border:0;cursor:pointer;text-align:left;color:inherit}
 .wordmark {font-size:18px;font-weight:700;gap:10px;padding:22px 10px;white-space:nowrap;letter-spacing:-.4px}
-.wordmark svg,.rail footer .anticon {color:var(--accent)}
+.wordmark img,.rail footer .anticon {color:var(--accent)}
 .rail nav section {margin:12px 0 24px}
 .rail nav small {display:block;font-weight:500;color:var(--quiet);margin:0 14px 9px;font-size:12px}
 .rail nav button {width:100%;gap:12px;color:var(--muted);margin:3px 0;padding:11px 14px;border-radius:8px;white-space:nowrap}

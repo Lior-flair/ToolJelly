@@ -114,17 +114,6 @@
 ["原密码无法读取，请重新输入账号和密码","Cannot read saved credentials. Enter the username and password again."],
 ["登录验证失败，请检查账号、密码及服务器是否允许密码登录。","Login failed. Check your username, password, and whether password authentication is enabled."],
 ["未找到包含路由地址的非空数组，请检查响应内容或手动新增模板","No nonempty list with route paths found. Check the response or create a template manually."],
-["could not read administrator status","无法读取管理员状态"],
-["administrator password must contain 8 to 256 characters","管理员密码长度应为 8 至 256 个字符"],
-["could not initialize administrator","无法初始化管理员"],
-["administrator password is already configured","管理员密码已设置"],
-["could not protect administrator password","无法加密管理员密码"],
-["could not save administrator password","无法保存管理员密码"],
-["administrator created but login session could not be started","管理员已创建，但无法启动登录会话"],
-["administrator password is required","请输入管理员密码"],
-["invalid administrator password","管理员密码错误"],
-["could not start administrator session","无法启动管理员会话"],
-["valid administrator token required","请重新验证管理员身份"],
 ["name and a 2-64 character lowercase project key are required","请输入名称和 2 至 64 位小写项目标识"],
 ["project key already exists","项目标识已存在"],
 ["invalid project","项目无效"],
@@ -285,5 +274,6 @@
 ["Transferred %d files","已传输 %d 个文件"],
 ["Publishing final artifacts to the Nginx root","正在将构建产物发布到网站目录"],
 ["Final artifacts published","已发布构建产物"],
-["Deployment completed","发布完成"]
+["Deployment completed","发布完成"],
+["local access only","仅支持本机访问"]
 ]

@@ -26,7 +26,7 @@ func main() {
 		os.Exit(migrate(os.Args[2], os.Args[3]))
 	}
 	if err := run(); err != nil {
-		desktop.ShowError(config.SystemText("Zero DevOps Shell 启动失败", "Zero DevOps Shell failed to start"), err.Error())
+		desktop.ShowError(config.SystemText("工具冻（ToolJelly）启动失败", "ToolJelly failed to start"), err.Error())
 		os.Exit(1)
 	}
 }
@@ -52,7 +52,7 @@ func run() error {
 	if checkUpdate() {
 		return nil
 	}
-	log.Printf("starting Zero DevOps Shell; data directory: %s", absolutePath(cfg.DataDir))
+	log.Printf("starting ToolJelly; data directory: %s", absolutePath(cfg.DataDir))
 	cipher, err := crypto.New(filepath.Join(cfg.DataDir, "master.key"), os.Getenv("ZDS_MASTER_KEY"))
 	if err != nil {
 		return fmt.Errorf(config.SystemText("无法初始化本地加密密钥：%w（详情见 %s）", "Cannot initialize encryption key: %w (see %s)"), err, absolutePath(logPath))
@@ -77,7 +77,7 @@ func run() error {
 		return fmt.Errorf(config.SystemText("无法监听本地地址 %s：%w。若设置了 ZDS_ADDRESS，请检查端口是否被占用", "Cannot listen on %s: %w. Check whether the ZDS_ADDRESS port is in use."), cfg.Address, err)
 	}
 	defer listener.Close()
-	log.Printf("Zero DevOps Shell listening on %s", listener.Addr().String())
+	log.Printf("ToolJelly listening on %s", listener.Addr().String())
 	url := browserURL(listener.Addr().String())
 	if developmentURL := os.Getenv("ZDS_UI_URL"); developmentURL != "" {
 		url = developmentURL
@@ -88,7 +88,7 @@ func run() error {
 			log.Printf("server stopped: %v", err)
 		}
 	}()
-	if err := desktop.Show("Zero DevOps Shell", url); err != nil {
+	if err := desktop.Show("ToolJelly", url); err != nil {
 		return fmt.Errorf(config.SystemText("无法打开桌面界面：%w。请确认 Microsoft Edge WebView2 Runtime 可用；本地地址：%s；日志：%s", "Cannot open the desktop window: %w. Check Microsoft Edge WebView2 Runtime. Address: %s. Log: %s"), err, url, absolutePath(logPath))
 	}
 	return server.Close()

@@ -6,8 +6,6 @@ export const api = axios.create({ baseURL: '/api', timeout: 120_000 })
 
 api.interceptors.request.use((config) => {
   config.headers['Accept-Language'] = locale.value
-  const token = sessionStorage.getItem('adminToken')
-  if (token) config.headers['X-Admin-Token'] = token
   return config
 })
 

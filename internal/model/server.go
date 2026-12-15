@@ -36,13 +36,6 @@ type NginxService struct {
 	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
-type AdminCredential struct {
-	ID           uint   `gorm:"primaryKey"`
-	PasswordHash string `gorm:"not null"`
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-}
-
 func (s Server) View() ServerView {
 	return ServerView{ID: s.ID, Name: s.Name, IP: s.IP, Port: s.Port, Username: s.Username, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
 }

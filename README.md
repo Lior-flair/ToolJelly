@@ -1,10 +1,12 @@
-# Zero DevOps Shell
+<img src="assets/app.png" alt="ToolJelly" width="96" />
+
+# ToolJelly
 
 English · [简体中文](README_ZH.md)
 
-Zero DevOps Shell is a Windows desktop app for publishing websites and managing Nginx over SSH. You can also analyze frontend code, transcribe media, convert translation files, and generate QR codes without connecting to a server.
+ToolJelly is a Windows desktop app for publishing websites and managing Nginx over SSH. You can also analyze frontend code, transcribe media, convert translation files, and generate QR codes without connecting to a server.
 
-**[Download the latest Windows x64 EXE](https://github.com/Lior-flair/Zero-DevOps-Shell/releases/latest/download/zero-devops-shell.exe)** · [Release notes and all downloads](https://github.com/Lior-flair/Zero-DevOps-Shell/releases/latest)
+**[Download the latest Windows x64 EXE](https://github.com/Lior-flair/ToolJelly/releases/latest/download/ToolJelly.exe)** · [Release notes and all downloads](https://github.com/Lior-flair/ToolJelly/releases/latest)
 
 ## Screenshots
 
