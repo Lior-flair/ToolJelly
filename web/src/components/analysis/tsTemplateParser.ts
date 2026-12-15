@@ -1,3 +1,4 @@
+import { t } from '../../i18n'
 import type tsType from 'typescript'
 
 export type TypeScriptSuggestion = {
@@ -16,20 +17,20 @@ type Declaration = tsType.InterfaceDeclaration | tsType.TypeAliasDeclaration | t
 type Candidate = { path: string; elementType: string; score: number }
 
 export async function inferTemplateFromTypeScript(source: string, preferredRoot = '', preferredRoutePath = ''): Promise<TypeScriptSuggestion> {
-  if (!source.trim()) throw new Error('请粘贴 TypeScript 类型定义')
-  if (source.length > 100_000) throw new Error('TypeScript 内容不能超过 100 KB')
+  if (!source.trim()) throw new Error(t('请粘贴 TypeScript 类型定义'))
+  if (source.length > 100_000) throw new Error(t('TypeScript 内容不能超过 100 KB'))
 
   const ts = await import('typescript')
   const file = ts.createSourceFile('template-input.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
   const syntaxErrors = (file as tsType.SourceFile & { parseDiagnostics: readonly tsType.Diagnostic[] }).parseDiagnostics
-  if (syntaxErrors.length) throw new Error(`TypeScript 语法错误：${ts.flattenDiagnosticMessageText(syntaxErrors[0].messageText, ' ')}`)
+  if (syntaxErrors.length) throw new Error(t('TypeScript 语法错误：{0}', ts.flattenDiagnosticMessageText(syntaxErrors[0].messageText, ' ')))
 
   const declarations = new Map<string, Declaration>()
   file.forEachChild(node => {
     if ((ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || ts.isClassDeclaration(node)) && node.name) declarations.set(node.name.text, node)
   })
   const typeNames = [...declarations.keys()]
-  if (!typeNames.length) throw new Error('没有找到 interface、type 或实体类定义')
+  if (!typeNames.length) throw new Error(t('没有找到 interface、type 或实体类定义'))
   const rootType = declarations.has(preferredRoot) ? preferredRoot : chooseRoot(typeNames)
 
   const membersOf = (typeName: string): readonly tsType.TypeElement[] | readonly tsType.ClassElement[] => {
@@ -95,7 +96,7 @@ export async function inferTemplateFromTypeScript(source: string, preferredRoot 
   visit(rootType, '', 0, new Set())
   candidates.sort((a, b) => b.score - a.score || a.path.length - b.path.length)
   const route = candidates.find(item => item.path === preferredRoutePath) || candidates[0]
-  if (!route || route.score < 5) throw new Error('未识别到包含路由地址字段的数组，请确认根类型或手工配置')
+  if (!route || route.score < 5) throw new Error(t('未识别到包含路由地址字段的数组，请确认根类型或手工配置'))
 
   const routeMembers = membersOf(route.elementType)
   const routeNames = routeMembers.map(propertyName).filter(Boolean)
@@ -107,10 +108,10 @@ export async function inferTemplateFromTypeScript(source: string, preferredRoot 
     redirect: choose(['redirect']), children: choose(['children', 'routes', 'items']),
   }
   const warnings: string[] = []
-  if (!fields.children.length) warnings.push('没有识别到子路由字段，请确认该路由是否为平铺结构')
-  if (!fields.component.length) warnings.push('没有识别到页面组件字段，后续可能无法自动关联源码页面')
+  if (!fields.children.length) warnings.push(t('没有识别到子路由字段，请确认该路由是否为平铺结构'))
+  if (!fields.component.length) warnings.push(t('没有识别到页面组件字段，后续可能无法自动关联源码页面'))
   const competing = candidates.filter(item => item.score === route.score)
-  if (competing.length > 1) warnings.push(`发现 ${competing.length} 个同等可能的路由数组，当前选择 ${route.path}`)
+  if (competing.length > 1) warnings.push(t('发现 {0} 个同等可能的路由数组，当前选择 {1}', competing.length, route.path))
   const matchedGroups = Object.values(fields).filter(value => value.length).length
   const confidence = Math.min(98, Math.round(45 + route.score * 4 + matchedGroups * 3 - warnings.length * 5))
   return { typeNames, rootType, routeListPath: route.path, fields, globalPermissionPaths: [...new Set(permissionPaths)], rolePaths: [...new Set(rolePaths)], confidence, warnings, routeCandidates: candidates.map(item => ({ path: item.path, score: item.score })) }

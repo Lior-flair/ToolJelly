@@ -8,9 +8,9 @@ Zero DevOps Shell 是一款 Windows 桌面工具。连接服务器后，可以�
 
 ## 软件截图
 
-![亮色工作台，展示网站发布和本地工具入口](docs/images/workspace.png)
+![亮色工作台，展示网站发布和本地工具入口](docs/images/workspace-zh.png)
 
-![暗色二维码编辑界面，支持实时预览和导出 PNG](docs/images/qr-preview.png)
+![暗色二维码编辑界面，支持实时预览和导出 PNG](docs/images/qr-preview-zh.png)
 
 ## 网站与服务器
 

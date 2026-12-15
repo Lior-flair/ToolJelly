@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../i18n'
 import { computed, nextTick, ref } from 'vue'
 
 const props = withDefaults(defineProps<{
@@ -6,7 +7,7 @@ const props = withDefaults(defineProps<{
   ariaLabel?: string
   minHeight?: string
 }>(), {
-  ariaLabel: 'Nginx 配置编辑器',
+  ariaLabel: t('Nginx 配置编辑器'),
   minHeight: '320px',
 })
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()

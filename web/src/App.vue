@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import zhCN from 'ant-design-vue/es/locale/zh_CN'
+import enUS from 'ant-design-vue/es/locale/en_US'
+import { locale, toggleLanguage, t } from './i18n'
 import WindowFrame from './WindowFrame.vue'
 import { computed, onMounted, ref, watchEffect } from 'vue'
 import { theme as antTheme, message } from 'ant-design-vue'
@@ -32,29 +35,29 @@ const developerConfigured = ref(false)
 const developerUnlocked = ref(false)
 
 const authTarget = ref<'dev' | 'analysis'>('dev')
-const tools = [
-  { key: 'analysis', title: '前端源码分析', icon: FileSearchOutlined, hint: '扫描源码，查看页面、路由与接口的关联' },
-  { key: 'media', title: '音视频转文字', icon: AudioOutlined, hint: '识别音轨，复制或下载转写文本' },
-  { key: 'locale', title: '多语言导入导出', icon: TranslationOutlined, hint: '在 JSON 与 Excel、CSV 之间转换' },
-  { key: 'qr', title: '二维码预览', icon: QrcodeOutlined, hint: '自定义配色、文字和图标，导出 PNG' },
-] as const
-const release = [
-  { key: 'sites', title: '网站管理', icon: GlobalOutlined },
-  { key: 'servers', title: '服务器管理', icon: CloudServerOutlined },
-] as const
-const groups = [
-  { name: '概览', items: [{ key: 'home', title: '工作台', icon: AppstoreOutlined }] },
-  { name: '网站发布', items: release },
-  { name: '本地工具', items: tools },
-  { name: '开发', items: [{ key: 'dev', title: '开发者模式', icon: CodeOutlined }] },
-] as const
-type Page = typeof groups[number]['items'][number]['key']
+const tools = computed(() => ([
+  { key: 'analysis', title: t('前端源码分析'), icon: FileSearchOutlined, hint: t('扫描源码，查看页面、路由与接口的关联') },
+  { key: 'media', title: t('音视频转文字'), icon: AudioOutlined, hint: t('识别音轨，复制或下载转写文本') },
+  { key: 'locale', title: t('多语言导入导出'), icon: TranslationOutlined, hint: t('在 JSON 与 Excel、CSV 之间转换') },
+  { key: 'qr', title: t('二维码预览'), icon: QrcodeOutlined, hint: t('自定义配色、文字和图标，导出 PNG') },
+] as const))
+const release = computed(() => ([
+  { key: 'sites', title: t('网站管理'), icon: GlobalOutlined },
+  { key: 'servers', title: t('服务器管理'), icon: CloudServerOutlined },
+] as const))
+const groups = computed(() => ([
+  { name: t('概览'), items: [{ key: 'home', title: t('工作台'), icon: AppstoreOutlined }] },
+  { name: t('网站发布'), items: release.value },
+  { name: t('本地工具'), items: tools.value },
+  { name: t('开发'), items: [{ key: 'dev', title: t('开发者模式'), icon: CodeOutlined }] },
+] as const))
+type Page = typeof groups.value[number]['items'][number]['key']
 function resetScroll() {
   document.querySelector('.app-shell')?.scrollTo(0, 0)
   document.getElementById('main-content')?.scrollTo(0, 0)
 }
 const page = ref<Page>(location.pathname === '/tools/qrcode/index.html' ? 'qr' : 'home')
-const current = computed(() => groups.flatMap(g => [...g.items]).find(i => i.key === page.value))
+const current = computed(() => groups.value.flatMap(g => [...g.items]).find(i => i.key === page.value))
 const developer = ref<InstanceType<typeof DeveloperConsole>>()
 const wizard = ref<InstanceType<typeof WebsiteManager>>()
 
@@ -63,15 +66,20 @@ function navigate(next: Page) {
     if (next === 'sites') wizard.value?.close()
     return
   }
-  if (developer.value?.pending) return message.info('正在处理配置，请稍候')
-  if (developer.value?.dirty) return message.warning('请先保存或重置配置')
-  if (wizard.value?.busy) return message.warning('请先完成或取消发布')
+  if (developer.value?.pending) return message.info(t('正在处理配置，请稍候'))
+  if (developer.value?.dirty) return message.warning(t('请先保存或重置配置'))
+  if (wizard.value?.busy) return message.warning(t('请先完成或取消发布'))
   if (next === 'dev' || next === 'analysis') return openProtectedPage(next)
   if (next === 'servers' || (next === 'sites' && !selectedServer.value)) return openServerManager()
   page.value = next
   resetScroll()
 }
 
+watchEffect(() => {
+  document.documentElement.lang = locale.value
+  document.querySelector('meta[name="description"]')?.setAttribute('content', t('网站发布、开发者配置与本地工具'))
+  document.title = 'Zero DevOps · ' + (current.value?.title || t('工作台'))
+})
 const dark = ref((localStorage.getItem('zero-theme') ?? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')) === 'dark')
 function toggleTheme() {
   dark.value = !dark.value
@@ -98,7 +106,7 @@ const themeConfig = computed(() => ({
 
 const serverLabel = computed(() => selectedServer.value
   ? selectedServer.value.name || selectedServer.value.ip
-  : '尚未连接服务器')
+  : t('尚未连接服务器'))
 
 async function loadServers() {
   loadingServers.value = true
@@ -134,7 +142,7 @@ async function disconnect() {
   }
   selectedServer.value = undefined
   if (page.value === 'sites') page.value = 'home'
-  message.success('已断开服务器')
+  message.success(t('已断开服务器'))
 }
 
 async function restoreDeveloperSession() {
@@ -182,7 +190,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <a-config-provider :theme="themeConfig">
+  <a-config-provider :locale="locale === 'zh-CN' ? zhCN : enUS" :theme="themeConfig">
     <WindowFrame />
     <div class="app-shell" :class="{ home: page === 'home' }">
       <aside class="rail">
@@ -190,29 +198,30 @@ onMounted(() => {
           <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="currentColor" rx="9"/><path d="M8 9H24L9 23H24M8 16H24" stroke="white" stroke-width="3" fill="none"/></svg>
           Zero DevOps
         </button>
-        <nav aria-label="主要功能">
+        <nav :aria-label="t('主要功能')">
           <section v-for="group in groups" :key="group.name">
             <small>{{ group.name }}</small>
             <button v-for="item in group.items" :key="item.key" :aria-current="page === item.key ? 'page' : undefined" @click="navigate(item.key)">
-              <component :is="item.icon" />{{ item.key === 'dev' && developerUnlocked ? '开发者工作台' : item.title }}
+              <component :is="item.icon" />{{ item.key === 'dev' && developerUnlocked ? t('开发者工作台') : item.title }}
             </button>
           </section>
         </nav>
-        <footer><SafetyCertificateOutlined /> 本地凭据加密保存</footer>
+        <footer><SafetyCertificateOutlined /> {{ t('本地凭据加密保存') }}</footer>
       </aside>
       <div class="desk">
         <header class="command-bar">
-          <span>Zero DevOps　/　<b>{{ page === 'dev' ? '开发者工作台' : current?.title }}</b><template v-if="wizard?.title">　/　{{ wizard.title }}</template></span>
+          <span>Zero DevOps　/　<b>{{ page === 'dev' ? t('开发者工作台') : current?.title }}</b><template v-if="wizard?.title">　/　{{ wizard.title }}</template></span>
           <div class="bar-actions">
-          <button class="theme-switch" :title="dark ? '切换到亮色' : '切换到暗色'" :aria-label="dark ? '切换到亮色' : '切换到暗色'" @click="toggleTheme">
+          <button type="button" class="theme-switch language-switch" :aria-label="locale === 'zh-CN' ? 'Switch to English' : '切换到中文'" @click="toggleLanguage">{{ locale === 'zh-CN' ? 'EN' : '中' }}</button>
+          <button class="theme-switch" :title="dark ? t('切换到亮色') : t('切换到暗色')" :aria-label="dark ? t('切换到亮色') : t('切换到暗色')" @click="toggleTheme">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <g v-if="dark"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
               <path v-else d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>
             </svg>
           </button>
           <div class="server-actions" v-if="!wizard?.title && page !== 'dev'">
-            <button class="server-switch" @click="openServerManager"><i :class="{ live: selectedServer }"></i>{{ loadingServers ? '读取中…' : serverLabel }} <CloudServerOutlined />管理服务器</button>
-            <a-button v-if="selectedServer" type="text" @click="disconnect">断开</a-button>
+            <button class="server-switch" @click="openServerManager"><i :class="{ live: selectedServer }"></i>{{ loadingServers ? t('读取中…') : serverLabel }} <CloudServerOutlined />{{ t('管理服务器') }}</button>
+            <a-button v-if="selectedServer" type="text" @click="disconnect">{{ t('断开') }}</a-button>
           </div>
           </div>
         </header>
@@ -222,7 +231,7 @@ onMounted(() => {
           <LocalizationTool v-else-if="page === 'locale'" />
           <section v-else-if="page === 'analysis'">
             <header class="workspace-heading">
-              <div><h1>前端源码分析</h1><p>在本机扫描项目，查看页面、路由与接口的关联及变更影响。</p></div>
+              <div><h1>{{ t('前端源码分析') }}</h1><p>{{ t('在本机扫描项目，查看页面、路由与接口的关联及变更影响。') }}</p></div>
             </header>
             <AnalysisWorkspace />
           </section>
@@ -230,12 +239,12 @@ onMounted(() => {
             @connect="openServerManager" @disconnect="disconnect" />
           <WebsiteManager v-else-if="page === 'sites' && selectedServer" ref="wizard" :key="selectedServer.id" :server="selectedServer" />
           <section v-else class="overview">
-            <h1>工作台</h1>
+            <h1>{{ t('工作台') }}</h1>
             <div class="launch">
               <div>
-                <span class="overline"><DatabaseOutlined /> 网站发布</span>
-                <h2>部署前端项目</h2>
-                <p>连接服务器，查看网站列表、新建或更新网站。</p>
+                <span class="overline"><DatabaseOutlined /> {{ t('网站发布') }}</span>
+                <h2>{{ t('部署前端项目') }}</h2>
+                <p>{{ t('连接服务器，查看网站列表、新建或更新网站。') }}</p>
                 <div class="launch-actions">
                   <a-button v-for="item in release" :key="item.key" :type="item.key === 'sites' ? 'primary' : 'default'" @click="navigate(item.key)">
                     <component :is="item.icon" /> {{ item.title }}
@@ -257,14 +266,14 @@ onMounted(() => {
                 </g>
               </svg>
             </div>
-            <h2>本地工具</h2>
+            <h2>{{ t('本地工具') }}</h2>
             <div class="tool-grid">
               <button v-for="tool in tools" :key="tool.key" @click="navigate(tool.key)">
                 <component :is="tool.icon" /><ArrowRightOutlined />
                 <strong>{{ tool.title }}</strong><span>{{ tool.hint }}</span>
               </button>
             </div>
-            <button class="developer-shortcut" @click="navigate('dev')"><CodeOutlined /><span><strong>开发者工作台</strong>管理网站配置、反向代理与服务重载</span><ArrowRightOutlined /></button>
+            <button class="developer-shortcut" @click="navigate('dev')"><CodeOutlined /><span><strong>{{ t('开发者工作台') }}</strong>{{ t('管理网站配置、反向代理与服务重载') }}</span><ArrowRightOutlined /></button>
           </section>
         </main>
       </div>

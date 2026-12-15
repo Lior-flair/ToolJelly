@@ -1,3 +1,4 @@
+import { t } from './i18n'
 // Port of the project's jquery-qrcode 0.18.0 drawing rules (Lars Jung).
 import qrcode from 'qrcode-generator'
 
@@ -12,8 +13,8 @@ type Options = typeof defaults
 qrcode.stringToBytes = text => Array.from(new TextEncoder().encode(text))
 
 export function encode(text: string, level: Options['level'], min: number) {
-  if (!text.trim()) throw new Error('请输入文字或链接')
-  if (text.length > 2953) throw new Error('内容过长，请缩短后重试')
+  if (!text.trim()) throw new Error(t('请输入文字或链接'))
+  if (text.length > 2953) throw new Error(t('内容过长，请缩短后重试'))
   for (let version = min; version <= 40; version++) {
     const matrix = qrcode(version as TypeNumber, level)
     matrix.addData(text)
@@ -24,13 +25,13 @@ export function encode(text: string, level: Options['level'], min: number) {
       if (!String(e).includes('overflow')) throw e
     }
   }
-  throw new Error('内容过长，请缩短内容或降低纠错等级')
+  throw new Error(t('内容过长，请缩短内容或降低纠错等级'))
 }
 
 function overlay(ctx: CanvasRenderingContext2D, s: Options, image?: HTMLImageElement) {
   if (!s.mode || !s.scale || s.render === 'div') return
   const isImage = s.mode >= 3
-  if (isImage && !image) throw new Error('请选择图片')
+  if (isImage && !image) throw new Error(t('请选择图片'))
   const height = s.scale / 100
   ctx.font = 'bold ' + height * s.size + 'px ' + (s.font || 'sans-serif')
   const width = isImage && image
@@ -81,7 +82,7 @@ export function draw(canvas: HTMLCanvasElement, matrix: QRCode, s: Options, imag
   const count = matrix.getModuleCount() + 2*s.quiet
   const div = s.render === 'div'
   const unit = div ? Math.floor(s.size / count) : s.size / count
-  if (!unit) throw new Error('请增大二维码尺寸')
+  if (!unit) throw new Error(t('请增大二维码尺寸'))
   canvas.width = canvas.height = s.size
   const ctx = canvas.getContext('2d')!
   ctx.fillStyle = s.background

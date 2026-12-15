@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from './i18n'
 import { onMounted, onUnmounted, ref } from 'vue'
 
 const control = (window as Window & { zdsWindow?: (action: string) => Promise<boolean> }).zdsWindow
@@ -25,11 +26,11 @@ onUnmounted(() => {
         <svg width="18" height="18" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#1575f5" rx="9"/><path d="M8 9H24L9 23H24M8 16H24" stroke="white" stroke-width="3" fill="none"/></svg>
         Zero DevOps Shell
       </div>
-      <button title="最小化" aria-label="最小化" @click="control('minimize')"><svg><path d="M2 7h10"/></svg></button>
-      <button :title="maximized ? '还原' : '最大化'" :aria-label="maximized ? '还原' : '最大化'" @click="control('toggle')">
+      <button :title="t('最小化')" :aria-label="t('最小化')" @click="control('minimize')"><svg><path d="M2 7h10"/></svg></button>
+      <button :title="maximized ? t('还原') : t('最大化')" :aria-label="maximized ? t('还原') : t('最大化')" @click="control('toggle')">
         <svg><path :d="maximized ? 'M4 4V2h8v8h-2M2 4h8v8H2z' : 'M2 2h10v10H2z'"/></svg>
       </button>
-      <button class="close" title="关闭" aria-label="关闭" @click="control('close')"><svg><path d="M2 2l10 10M12 2L2 12"/></svg></button>
+      <button class="close" :title="t('关闭')" :aria-label="t('关闭')" @click="control('close')"><svg><path d="M2 2l10 10M12 2L2 12"/></svg></button>
     </header>
     <div class="frame-rim" v-if="!maximized">
       <i v-for="edge in ['n','s','e','w','ne','nw','se','sw']" :key="edge" :class="edge" :style="{cursor:edge+'-resize'}" @mousedown.left.prevent="control(edge)"/>

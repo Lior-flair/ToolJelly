@@ -214,7 +214,11 @@ func (a *API) runAnalysisScan(c *gin.Context) {
 			fail(c, 404, "project not found")
 			return
 		}
-		output, pickErr := mediaPowerShell(c.Request.Context(), strings.Replace(folderPicker, "__DESCRIPTION__", "选择前端项目目录，确认后立即开始本地只读扫描。", 1)).Output()
+		description := "选择前端项目目录，确认后立即开始本地只读扫描。"
+		if strings.HasPrefix(c.GetHeader("Accept-Language"), "en") {
+			description = "Select a frontend project folder to start a read-only local scan."
+		}
+		output, pickErr := mediaPowerShell(c.Request.Context(), strings.Replace(folderPicker, "__DESCRIPTION__", description, 1)).Output()
 		if pickErr != nil {
 			fail(c, 500, "无法打开 Windows 目录选择器")
 			return

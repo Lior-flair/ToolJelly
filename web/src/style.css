@@ -554,3 +554,11 @@ button:focus-visible,
 .connection-guide { color: var(--muted); font-size: 13px; line-height: 1.8; margin: 20px 0; }
 .connection-options { margin: 20px 0; border-top: 1px solid var(--border); padding-top: 16px; }
 .connection-options summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-bottom: 18px; }
+
+:lang(en).language-switch { font-weight: 600; }
+html:lang(en) .analysis-grid .analysis-panel > header { flex-wrap: wrap; }
+html:lang(en) .analysis-panel .ant-radio-group { display: flex; flex: 1 0 auto; flex-direction: row; }
+html:lang(en) .analysis-panel .ant-radio-button-wrapper { white-space: nowrap; }
+html:lang(en) .analysis-panel .ant-btn { height: auto; white-space: normal; }
+html:lang(en) .analysis-panel .ant-btn > span { overflow-wrap: anywhere; }
+html:lang(en) .template-operations, html:lang(en) .template-actions { row-gap: 10px; }

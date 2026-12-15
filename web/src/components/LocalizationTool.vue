@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { serverText } from '../serverText'
+import { t } from '../i18n'
 import { computed, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { api, messageOf } from '../api'
@@ -52,11 +54,11 @@ async function exportTable() {
     const link = document.createElement('a')
     link.href = url; link.download = `translations.${format.value}`; link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
-    message.success('已导出多语言表格')
+    message.success(t('已导出多语言表格'))
   } catch (error) {
     const data = (error as { response?: { data?: unknown } }).response?.data
     if (data instanceof Blob) {
-      try { message.error(JSON.parse(await data.text()).error); return } catch { /* Fall back to request error. */ }
+      try { message.error(serverText(JSON.parse(await data.text()).error)); return } catch { /* Fall back to request error. */ }
     }
     message.error(messageOf(error))
   } finally { exporting.value = false }
@@ -80,65 +82,65 @@ async function convert() {
 }
 watch([importFile, importMode], () => { ++importVersion; importing.value = false; results.value = {}; importError.value = '' })
 async function copy(content: string) {
-  try { await navigator.clipboard.writeText(content); message.success('已复制 JSON') }
-  catch { message.error('复制失败，请选中下方 JSON 手动复制') }
+  try { await navigator.clipboard.writeText(content); message.success(t('已复制 JSON')) }
+  catch { message.error(t('复制失败，请选中下方 JSON 手动复制')) }
 }
 </script>
 
 <template>
   <section class="localization-workspace" aria-labelledby="localization-title">
     <div class="workspace-heading">
-      <div><h1 id="localization-title">多语言导入导出</h1><p>语言 JSON 与 Excel / CSV 互转，按语言整理翻译内容。</p></div>
+      <div><h1 id="localization-title">{{ t('多语言导入导出') }}</h1><p>{{ t('语言 JSON 与 Excel / CSV 互转，按语言整理翻译内容。') }}</p></div>
     </div>
     <a-tabs v-model:activeKey="tab">
-      <a-tab-pane key="export" tab="导出表格">
+      <a-tab-pane key="export" :tab="t('导出表格')">
         <div class="glass-panel tool-panel">
-          <h2>1. 选择语言目录</h2>
-          <p>选择包含 en.json、zh-CN.json 或 en/、zh-CN/ 的目录，只扫描 JSON 文件。</p>
+          <h2>{{ t('1. 选择语言目录') }}</h2>
+          <p>{{ t('选择包含 en.json、zh-CN.json 或 en/、zh-CN/ 的目录，只扫描 JSON 文件。') }}</p>
           <div class="controls">
-            <label class="file-button">选择目录<input type="file" webkitdirectory multiple @change="chooseDirectory" /></label>
-            <span class="selected-file">{{ directoryName || '尚未选择目录' }}</span>
+            <label class="file-button">{{ t('选择目录') }}<input type="file" webkitdirectory multiple @change="chooseDirectory" /></label>
+            <span class="selected-file">{{ directoryName || t('尚未选择目录') }}</span>
           </div>
-          <div class="field"><span id="layout-label">目录结构</span><a-radio-group v-model:value="layout" aria-labelledby="layout-label"><a-radio-button value="files">语言文件：en.json</a-radio-button><a-radio-button value="folders">语言文件夹：en/common.json</a-radio-button></a-radio-group></div>
-          <div class="field"><span id="source-label">源 JSON key</span><a-radio-group v-model:value="sourceMode" aria-labelledby="source-label"><a-radio-button value="nested">嵌套</a-radio-button><a-radio-button value="flat">平铺</a-radio-button></a-radio-group></div>
-          <p class="hint">嵌套 key 使用点号连接，如 common.save。文件夹模式下 en/common.json 的 save 导出为 common.save。请选择直接包含语言文件夹的父目录。</p>
-          <a-spin v-if="scanning" tip="正在扫描语言文件…" />
-          <div v-if="errors.length" role="alert" class="scan-errors"><strong>以下文件无法处理，请修正后重新选择目录：</strong><p v-for="error in errors" :key="error">{{ error }}</p></div>
-          <h2 class="export-section-title">2. 勾选语言并导出</h2>
+          <div class="field"><span id="layout-label">{{ t('目录结构') }}</span><a-radio-group v-model:value="layout" aria-labelledby="layout-label"><a-radio-button value="files">{{ t('语言文件：en.json') }}</a-radio-button><a-radio-button value="folders">{{ t('语言文件夹：en/common.json') }}</a-radio-button></a-radio-group></div>
+          <div class="field"><span id="source-label">{{ t('源 JSON key') }}</span><a-radio-group v-model:value="sourceMode" aria-labelledby="source-label"><a-radio-button value="nested">{{ t('嵌套') }}</a-radio-button><a-radio-button value="flat">{{ t('平铺') }}</a-radio-button></a-radio-group></div>
+          <p class="hint">{{ t('嵌套 key 使用点号连接，如 common.save。文件夹模式下 en/common.json 的 save 导出为 common.save。请选择直接包含语言文件夹的父目录。') }}</p>
+          <a-spin v-if="scanning" :tip="t('正在扫描语言文件…')" />
+          <div v-if="errors.length" role="alert" class="scan-errors"><strong>{{ t('以下文件无法处理，请修正后重新选择目录：') }}</strong><p v-for="error in errors" :key="error">{{ error }}</p></div>
+          <h2 class="export-section-title">{{ t('2. 勾选语言并导出') }}</h2>
           <div v-if="languages.length" class="language-list">
-            <div class="controls"><a-button size="small" @click="selected = languages.map(l => l.name)">全选</a-button><a-button size="small" @click="selected = []">清空选择</a-button></div>
+            <div class="controls"><a-button size="small" @click="selected = languages.map(l => l.name)">{{ t('全选') }}</a-button><a-button size="small" @click="selected = []">{{ t('清空选择') }}</a-button></div>
             <a-checkbox-group v-model:value="selected">
               <div v-for="language in languages" :key="language.name" class="language-row">
                 <a-checkbox :value="language.name">{{ language.name }}</a-checkbox>
-                <span>{{ Object.keys(language.values).length }} 个 key · {{ language.paths.length }} 个文件</span>
+                <span>{{ Object.keys(language.values).length }} {{ t('个 key ·') }} {{ language.paths.length }} {{ t('个文件') }}</span>
                 <small>{{ language.paths.join('、') }}</small>
               </div>
             </a-checkbox-group>
           </div>
-          <a-empty v-else-if="!scanning" :description="directoryName ? '未找到语言 JSON，请检查目录结构选项' : '选择目录后显示可导出的语言'" />
+          <a-empty v-else-if="!scanning" :description="directoryName ? t('未找到语言 JSON，请检查目录结构选项') : t('选择目录后显示可导出的语言')" />
           <div class="controls export-controls">
-            <a-radio-group v-model:value="format" aria-label="导出格式"><a-radio-button value="xlsx">Excel (.xlsx)</a-radio-button><a-radio-button value="csv">CSV (.csv)</a-radio-button></a-radio-group>
-            <a-button type="primary" :loading="exporting" :disabled="scanning || !selected.length || !keyCount || !!errors.length" @click="exportTable">导出 {{ selected.length }} 种语言 / {{ keyCount }} 个 key</a-button>
+            <a-radio-group v-model:value="format" :aria-label="t('导出格式')"><a-radio-button value="xlsx">Excel (.xlsx)</a-radio-button><a-radio-button value="csv">CSV (.csv)</a-radio-button></a-radio-group>
+            <a-button type="primary" :loading="exporting" :disabled="scanning || !selected.length || !keyCount || !!errors.length" @click="exportTable">{{ t('导出') }} {{ selected.length }} {{ t('种语言 /') }} {{ keyCount }} {{ t('个 key') }}</a-button>
           </div>
-          <p class="hint">表头：{{ ['key', ...selected].join(',') }}。包含所有所选语言的 key，缺失翻译留空。Excel 单元格按文本写入；CSV 使用 UTF-8 编码。</p>
+          <p class="hint">{{ t('表头：') }}{{ ['key', ...selected].join(',') }}{{ t('。包含所有所选语言的 key，缺失翻译留空。Excel 单元格按文本写入；CSV 使用 UTF-8 编码。') }}</p>
         </div>
       </a-tab-pane>
-      <a-tab-pane key="import" tab="导入并复制 JSON">
+      <a-tab-pane key="import" :tab="t('导入并复制 JSON')">
         <div class="glass-panel tool-panel">
-          <h2>1. 选择 Excel 或 CSV</h2>
-          <p>第一行为 key,en,zh-CN,...。每个语言列生成一份 JSON；Excel 读取第一个工作表。</p>
-          <div class="controls"><label class="file-button">选择文件<input type="file" accept=".xlsx,.xlsm,.csv" @change="chooseImport" /></label><span class="selected-file">{{ importFile?.name || '尚未选择文件' }}</span></div>
-          <div class="field"><span id="mode-label">生成 JSON 的 key 结构</span><a-radio-group v-model:value="importMode" aria-labelledby="mode-label"><a-radio-button value="nested">嵌套 key</a-radio-button><a-radio-button value="flat">平铺 key</a-radio-button></a-radio-group></div>
-          <p class="hint">{{ importMode === 'nested' ? 'common.save → { "common": { "save": "保存" } }' : 'common.save → { "common.save": "保存" }' }}。翻译按字符串保留，空白单元格生成空字符串。</p>
-          <a-button type="primary" :loading="importing" :disabled="!importFile" @click="convert">识别并生成 JSON</a-button>
+          <h2>{{ t('1. 选择 Excel 或 CSV') }}</h2>
+          <p>{{ t('第一行为 key,en,zh-CN,...。每个语言列生成一份 JSON；Excel 读取第一个工作表。') }}</p>
+          <div class="controls"><label class="file-button">{{ t('选择文件') }}<input type="file" accept=".xlsx,.xlsm,.csv" @change="chooseImport" /></label><span class="selected-file">{{ importFile?.name || t('尚未选择文件') }}</span></div>
+          <div class="field"><span id="mode-label">{{ t('生成 JSON 的 key 结构') }}</span><a-radio-group v-model:value="importMode" aria-labelledby="mode-label"><a-radio-button value="nested">{{ t('嵌套 key') }}</a-radio-button><a-radio-button value="flat">{{ t('平铺 key') }}</a-radio-button></a-radio-group></div>
+          <p class="hint">{{ importMode === 'nested' ? t('common.save → { "common": { "save": "保存" } }') : t('common.save → { "common.save": "保存" }') }}{{ t('。翻译按字符串保留，空白单元格生成空字符串。') }}</p>
+          <a-button type="primary" :loading="importing" :disabled="!importFile" @click="convert">{{ t('识别并生成 JSON') }}</a-button>
           <a-alert v-if="importError" type="error" show-icon :message="importError" class="import-error" />
         </div>
         <div v-if="Object.keys(results).length" class="results">
-          <div class="results-heading"><h2>2. 复制语言 JSON</h2><span>{{ Object.keys(results).length }} 种语言</span></div>
+          <div class="results-heading"><h2>{{ t('2. 复制语言 JSON') }}</h2><span>{{ Object.keys(results).length }} {{ t('种语言') }}</span></div>
           <div class="results-grid">
           <article v-for="(content, language) in results" :key="language" class="glass-panel tool-panel">
-            <div class="result-heading"><h3>{{ language }}.json</h3><a-button @click="copy(content)">复制 JSON</a-button></div>
-            <textarea :value="content" readonly spellcheck="false" :aria-label="`${language} JSON 内容`" />
+            <div class="result-heading"><h3>{{ language }}.json</h3><a-button @click="copy(content)">{{ t('复制 JSON') }}</a-button></div>
+            <textarea :value="content" readonly spellcheck="false" :aria-label="t('{0} JSON 内容', language)" />
           </article>
           </div>
         </div>

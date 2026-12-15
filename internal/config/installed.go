@@ -31,7 +31,7 @@ func withDataFile(cfg Config, file string) (Config, error) {
 		return cfg, err
 	}
 	if len(b) < 4 || len(b)%2 != 0 || binary.LittleEndian.Uint16(b) != 0xfeff {
-		return cfg, fmt.Errorf("无效的数据目录配置 %s", file)
+		return cfg, fmt.Errorf(SystemText("无效的数据目录配置 %s", "Invalid data directory configuration: %s"), file)
 	}
 	units := make([]uint16, len(b)/2-1)
 	for i := range units {
@@ -39,7 +39,7 @@ func withDataFile(cfg Config, file string) (Config, error) {
 	}
 	path := string(utf16.Decode(units))
 	if !filepath.IsAbs(path) {
-		return cfg, fmt.Errorf("数据目录必须是绝对路径：%s", file)
+		return cfg, fmt.Errorf(SystemText("数据目录必须是绝对路径：%s", "The data directory must be an absolute path: %s"), file)
 	}
 	cfg.DataDir = filepath.Clean(path)
 	return cfg, nil

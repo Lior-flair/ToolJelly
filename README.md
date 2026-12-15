@@ -8,9 +8,9 @@ Zero DevOps Shell is a Windows desktop app for publishing websites and managing 
 
 ## Screenshots
 
-![Light theme dashboard with website deployment and local tools](docs/images/workspace.png)
+![Light theme dashboard with website deployment and local tools](docs/images/workspace-en.png)
 
-![Dark theme QR code editor with live preview and PNG export](docs/images/qr-preview.png)
+![Dark theme QR code editor with live preview and PNG export](docs/images/qr-preview-en.png)
 
 ## Websites and servers
 

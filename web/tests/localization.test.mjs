@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { createServer } from 'vite'
 import { File } from 'node:buffer'
-import ts from 'typescript'
-const source = await readFile(new URL('../src/localization.ts', import.meta.url), 'utf8')
-const compiled = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ES2022 } }).outputText
-const { flattenTranslations, flatTranslations, scanLanguageFiles } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+const server = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, hmr: false, ws: false } })
+const { flattenTranslations, flatTranslations, scanLanguageFiles } = await server.ssrLoadModule('/src/localization.ts').finally(() => server.close())
 function file(path, json) {
   const f = new File([typeof json === 'string' ? json : JSON.stringify(json)], path.split('/').at(-1))
   Object.defineProperty(f, 'webkitRelativePath', { value: path })

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { serverText } from '../serverText'
+import { t } from '../i18n'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { message, Modal } from 'ant-design-vue'
 import {
@@ -78,8 +80,8 @@ function showFailure(error: unknown, server?: Server) {
 function connected(server: Server, data: { syncError?: string; syncedServices?: number }) {
   emit('connected', server)
   emit('update:open', false)
-  if (data.syncError) message.warning('已连接，但网站扫描失败：' + data.syncError)
-  else message.success('已连接，并发现 ' + (data.syncedServices || 0) + ' 个网站')
+  if (data.syncError) message.warning(t('已连接，但网站扫描失败：') + serverText(data.syncError))
+  else message.success(t('连接成功，发现网站数：{0}', data.syncedServices || 0))
 }
 
 async function saveServer() {
@@ -94,7 +96,7 @@ async function saveServer() {
       if (retry) connected(data.server, data)
       else {
         emit('updated', server.id, data.disconnected ? undefined : data.server)
-        message.success(data.disconnected && props.connectedId === server.id ? '修改已保存，请重新连接' : '服务器信息已保存')
+        message.success(data.disconnected && props.connectedId === server.id ? t('修改已保存，请重新连接') : t('服务器信息已保存'))
       }
       resetForm()
     } else {
@@ -125,16 +127,16 @@ async function connect(server: Server) {
 
 function remove(server: Server) {
   Modal.confirm({
-    title: `删除“${server.name || server.ip}”？`,
-    content: '只会删除本机保存的连接信息，不会影响远程服务器。',
-    okText: '删除',
+    title: t('删除“{0}”？', server.name || server.ip),
+    content: t('只会删除本机保存的连接信息，不会影响远程服务器。'),
+    okText: t('删除'),
     okType: 'danger',
-    cancelText: '取消',
+    cancelText: t('取消'),
     async onOk() {
       await api.delete(`/servers/${server.id}`)
       emit('servers-changed')
       emit('updated', server.id)
-      message.success('连接信息已删除')
+      message.success(t('连接信息已删除'))
     },
   })
 }
@@ -143,7 +145,7 @@ function remove(server: Server) {
 <template>
   <a-drawer
     :open="open"
-    :title="authError ? '重新登录' : editing ? '编辑服务器' : '服务器管理'"
+    :title="authError ? t('重新登录') : editing ? t('编辑服务器') : t('服务器管理')"
     :closable="!working" :mask-closable="!working" :keyboard="!working"
     placement="right"
     :width="480"
@@ -152,46 +154,46 @@ function remove(server: Server) {
   >
     <div v-if="!editing" class="drawer-intro">
       <SafetyCertificateOutlined />
-      <p><strong>凭据仅保存在本机</strong><span>密码会加密保存，不会在界面中再次显示。</span></p>
+      <p><strong>{{ t('凭据仅保存在本机') }}</strong><span>{{ t('密码会加密保存，不会在界面中再次显示。') }}</span></p>
     </div>
 
     <template v-if="!editing && !showAdd && servers.length">
-    <p class="connection-guide">选择服务器连接，或编辑地址、账号和密码。</p>
+    <p class="connection-guide">{{ t('选择服务器连接，或编辑地址、账号和密码。') }}</p>
     <div class="saved-servers">
-      <div class="section-heading"><span>已保存的服务器</span><a-button type="link" :disabled="working" @click="showAdd = true"><PlusOutlined />添加</a-button></div>
+      <div class="section-heading"><span>{{ t('已保存的服务器') }}</span><a-button type="link" :disabled="working" @click="showAdd = true"><PlusOutlined />{{ t('添加') }}</a-button></div>
       <article v-for="server in servers" :key="server.id" class="server-item" :class="{ connected: connectedId === server.id }">
         <div class="server-avatar">{{ (server.name || server.ip).slice(0, 1).toUpperCase() }}</div>
         <div class="server-meta">
-          <strong>{{ server.name || '未命名服务器' }} <CheckCircleFilled v-if="connectedId === server.id" /></strong>
+          <strong>{{ server.name || t('未命名服务器') }} <CheckCircleFilled v-if="connectedId === server.id" /></strong>
           <span>{{ server.username }}@{{ server.ip }}:{{ server.port }}</span>
         </div>
-        <a-button v-if="connectedId !== server.id" type="primary" ghost :disabled="working" :loading="connectingId === server.id" @click="connect(server)">连接</a-button>
-        <span v-else class="connected-label">已连接</span>
-        <a-button type="text" :disabled="working" aria-label="编辑服务器" title="编辑服务器" @click="edit(server)"><EditOutlined /></a-button>
-        <a-button type="text" :disabled="working" danger aria-label="删除服务器" @click="remove(server)"><DeleteOutlined /></a-button>
+        <a-button v-if="connectedId !== server.id" type="primary" ghost :disabled="working" :loading="connectingId === server.id" @click="connect(server)">{{ t('连接') }}</a-button>
+        <span v-else class="connected-label">{{ t('已连接') }}</span>
+        <a-button type="text" :disabled="working" :aria-label="t('编辑服务器')" :title="t('编辑服务器')" @click="edit(server)"><EditOutlined /></a-button>
+        <a-button type="text" :disabled="working" danger :aria-label="t('删除服务器')" @click="remove(server)"><DeleteOutlined /></a-button>
       </article>
     </div>
 
     </template>
     <a-form v-else layout="vertical" class="server-form" :disabled="working" @submit.prevent="saveServer">
       <div class="section-heading">
-        <span>{{ editing ? editing.name || editing.ip : '添加服务器' }}</span>
-        <a-button v-if="servers.length" type="link" @click="resetForm"><ArrowLeftOutlined />返回列表</a-button>
+        <span>{{ editing ? editing.name || editing.ip : t('添加服务器') }}</span>
+        <a-button v-if="servers.length" type="link" @click="resetForm"><ArrowLeftOutlined />{{ t('返回列表') }}</a-button>
       </div>
       <a-alert v-if="authError" type="warning" show-icon :message="authError" :description="form.ip + ':' + form.port" />
-      <a-form-item v-else label="服务器地址" :validate-status="form.ip && !validAddress ? 'error' : ''" :help="form.ip && !validAddress ? '请输入有效的 IP、域名或 http(s) 链接' : ''" :extra="editing ? undefined : '支持 192.168.1.10、server.example.com 或 https://server.example.com'">
-        <a-input v-model:value="form.ip" inputmode="url" autocapitalize="none" :spellcheck="false" placeholder="IP、域名或链接" />
+      <a-form-item v-else :label="t('服务器地址')" :validate-status="form.ip && !validAddress ? 'error' : ''" :help="form.ip && !validAddress ? t('请输入有效的 IP、域名或 http(s) 链接') : ''" :extra="editing ? undefined : t('支持 192.168.1.10、server.example.com 或 https://server.example.com')">
+        <a-input v-model:value="form.ip" inputmode="url" autocapitalize="none" :spellcheck="false" :placeholder="t('IP、域名或链接')" />
       </a-form-item>
-      <a-form-item label="登录账号"><a-input v-model:value="form.username" autocomplete="username" /></a-form-item>
-      <a-form-item label="登录密码" :extra="authError ? '验证成功后会加密保存新的登录信息。' : requiresPassword ? '新建或变更服务器地址、端口时需要输入密码。' : '留空保留已保存的密码。'">
-        <a-input-password ref="passwordField" v-model:value="form.password" autocomplete="current-password" :placeholder="requiresPassword ? '请输入登录密码' : '留空不修改密码'" />
+      <a-form-item :label="t('登录账号')"><a-input v-model:value="form.username" autocomplete="username" /></a-form-item>
+      <a-form-item :label="t('登录密码')" :extra="authError ? t('验证成功后会加密保存新的登录信息。') : requiresPassword ? t('新建或变更服务器地址、端口时需要输入密码。') : t('留空保留已保存的密码。')">
+        <a-input-password ref="passwordField" v-model:value="form.password" autocomplete="current-password" :placeholder="requiresPassword ? t('请输入登录密码') : t('留空不修改密码')" />
       </a-form-item>
       <details v-if="!authError" class="connection-options" :open="!!editing">
-        <summary>端口和备注</summary>
-        <a-form-item label="连接端口" extra="默认端口为 22"><a-input-number v-model:value="form.port" :min="1" :max="65535" /></a-form-item>
-        <a-form-item label="备注名称（可选）"><a-input v-model:value="form.name" placeholder="例如：公司网站服务器" /></a-form-item>
+        <summary>{{ t('端口和备注') }}</summary>
+        <a-form-item :label="t('连接端口')" :extra="t('默认端口为 22')"><a-input-number v-model:value="form.port" :min="1" :max="65535" /></a-form-item>
+        <a-form-item :label="t('备注名称（可选）')"><a-input v-model:value="form.name" :placeholder="t('例如：公司网站服务器')" /></a-form-item>
       </details>
-      <a-button type="primary" html-type="submit" block size="large" :disabled="!canSave" :loading="saving">{{ authError ? '验证并保存登录信息' : editing ? '保存修改' : '保存并连接' }}</a-button>
+      <a-button type="primary" html-type="submit" block size="large" :disabled="!canSave" :loading="saving">{{ authError ? t('验证并保存登录信息') : editing ? t('保存修改') : t('保存并连接') }}</a-button>
     </a-form>
   </a-drawer>
 </template>

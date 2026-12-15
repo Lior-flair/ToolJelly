@@ -22,8 +22,11 @@ import (
 var version = "dev"
 
 func main() {
+	if len(os.Args) == 4 && os.Args[1] == "--setup-migrate" {
+		os.Exit(migrate(os.Args[2], os.Args[3]))
+	}
 	if err := run(); err != nil {
-		desktop.ShowError("Zero DevOps Shell 启动失败", err.Error())
+		desktop.ShowError(config.SystemText("Zero DevOps Shell 启动失败", "Zero DevOps Shell failed to start"), err.Error())
 		os.Exit(1)
 	}
 }
@@ -34,12 +37,12 @@ func run() error {
 		return err
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0700); err != nil {
-		return fmt.Errorf("无法创建数据目录 %s：%w", cfg.DataDir, err)
+		return fmt.Errorf(config.SystemText("无法创建数据目录 %s：%w", "Cannot create data directory %s: %w"), cfg.DataDir, err)
 	}
 	logPath := filepath.Join(cfg.DataDir, "startup.log")
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0600)
 	if err != nil {
-		return fmt.Errorf("无法创建启动日志 %s：%w", logPath, err)
+		return fmt.Errorf(config.SystemText("无法创建启动日志 %s：%w", "Cannot create startup log %s: %w"), logPath, err)
 	}
 	defer logFile.Close()
 	// Write the file first: a windowsgui executable may not have a valid stderr
@@ -52,11 +55,11 @@ func run() error {
 	log.Printf("starting Zero DevOps Shell; data directory: %s", absolutePath(cfg.DataDir))
 	cipher, err := crypto.New(filepath.Join(cfg.DataDir, "master.key"), os.Getenv("ZDS_MASTER_KEY"))
 	if err != nil {
-		return fmt.Errorf("无法初始化本地加密密钥：%w（详情见 %s）", err, absolutePath(logPath))
+		return fmt.Errorf(config.SystemText("无法初始化本地加密密钥：%w（详情见 %s）", "Cannot initialize encryption key: %w (see %s)"), err, absolutePath(logPath))
 	}
 	store, err := db.Open(filepath.Join(cfg.DataDir, "zero-devops.db"))
 	if err != nil {
-		return fmt.Errorf("无法打开本地数据库：%w（详情见 %s）", err, absolutePath(logPath))
+		return fmt.Errorf(config.SystemText("无法打开本地数据库：%w（详情见 %s）", "Cannot open local database: %w (see %s)"), err, absolutePath(logPath))
 	}
 	manager := sshmanager.New()
 	defer manager.Close()
@@ -65,13 +68,13 @@ func run() error {
 	app.DataDir = cfg.DataDir
 	dist, err := fs.Sub(frontend.Files, "dist")
 	if err != nil {
-		return fmt.Errorf("无法读取内嵌界面资源：%w", err)
+		return fmt.Errorf(config.SystemText("无法读取内嵌界面资源：%w", "Cannot load embedded interface: %w"), err)
 	}
 	app.Static = http.FS(dist)
 	router := app.Router()
 	listener, err := net.Listen("tcp", cfg.Address)
 	if err != nil {
-		return fmt.Errorf("无法监听本地地址 %s：%w。若设置了 ZDS_ADDRESS，请检查端口是否被占用", cfg.Address, err)
+		return fmt.Errorf(config.SystemText("无法监听本地地址 %s：%w。若设置了 ZDS_ADDRESS，请检查端口是否被占用", "Cannot listen on %s: %w. Check whether the ZDS_ADDRESS port is in use."), cfg.Address, err)
 	}
 	defer listener.Close()
 	log.Printf("Zero DevOps Shell listening on %s", listener.Addr().String())
@@ -86,7 +89,7 @@ func run() error {
 		}
 	}()
 	if err := desktop.Show("Zero DevOps Shell", url); err != nil {
-		return fmt.Errorf("无法打开桌面界面：%w。请确认 Microsoft Edge WebView2 Runtime 可用；本地地址：%s；日志：%s", err, url, absolutePath(logPath))
+		return fmt.Errorf(config.SystemText("无法打开桌面界面：%w。请确认 Microsoft Edge WebView2 Runtime 可用；本地地址：%s；日志：%s", "Cannot open the desktop window: %w. Check Microsoft Edge WebView2 Runtime. Address: %s. Log: %s"), err, url, absolutePath(logPath))
 	}
 	return server.Close()
 }

@@ -131,7 +131,7 @@ func (a *API) installMedia(c *gin.Context) {
 	a.mediaEnv.Lock()
 	a.mediaEnv.state = mediaInstallState{Running: true, Stage: "请在系统窗口中选择安装目录"}
 	a.mediaEnv.Unlock()
-	go a.runMediaInstall()
+	go a.runMediaInstall(strings.HasPrefix(c.GetHeader("Accept-Language"), "en"))
 	c.Status(http.StatusAccepted)
 }
 
@@ -139,7 +139,7 @@ func (a *API) canInstallMedia() bool {
 	return a.DataDir != "" && runtime.GOOS == "windows" && runtime.GOARCH == "amd64"
 }
 
-func (a *API) runMediaInstall() {
+func (a *API) runMediaInstall(english bool) {
 	defer a.transcriptionMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Minute)
 	defer cancel()
@@ -152,7 +152,11 @@ func (a *API) runMediaInstall() {
 		a.mediaEnv.state = result
 		a.mediaEnv.Unlock()
 	}()
-	output, err := mediaPowerShell(ctx, strings.Replace(folderPicker, "__DESCRIPTION__", "选择安装目录。确定后将在新子目录中联网安装 Python、Whisper 和 FFmpeg。", 1)).Output()
+	description := "选择安装目录。确定后将在新子目录中联网安装 Python、Whisper 和 FFmpeg。"
+	if english {
+		description = "Select a folder to download and install Python, Whisper and FFmpeg in a new subfolder."
+	}
+	output, err := mediaPowerShell(ctx, strings.Replace(folderPicker, "__DESCRIPTION__", description, 1)).Output()
 	if err != nil {
 		result.Error = "无法打开目录选择器，请检查 Windows PowerShell 是否可用"
 		return

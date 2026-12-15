@@ -1,7 +1,8 @@
+import { t } from './i18n'
 import type { NginxBlock, Server } from './types'
 
 export function siteNameOf(site: NginxBlock) {
-  return site.projectTitle || site.rootPath?.split('/').filter(Boolean).pop() || '网站 ' + site.listenPort
+  return site.projectTitle || site.rootPath?.split('/').filter(Boolean).pop() || t('网站 ') + site.listenPort
 }
 
 export function siteURL(server: Server, port?: number, raw = '') {

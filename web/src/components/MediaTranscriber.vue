@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { serverText } from '../serverText'
+import { t, locale } from '../i18n'
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { FolderAddOutlined, ReloadOutlined, CloudUploadOutlined, FileTextOutlined, CheckCircleFilled } from '@ant-design/icons-vue'
@@ -41,33 +43,33 @@ const active = (task?: Task) => !!task && ['uploading', 'preparing', 'recognizin
 const busy = computed(() => uploading.value || active(detail.value) || tasks.value.some(active))
 const records = computed(() => pendingTask.value ? [pendingTask.value, ...tasks.value] : tasks.value)
 const selectedTask = computed(() => selectedId.value === 0 ? pendingTask.value : detail.value)
-const languageOptions = [
-  { value: 'auto', label: '自动识别（推荐）' }, { value: 'zh', label: '中文' },
-  { value: 'en', label: '英语' }, { value: 'ja', label: '日语' }, { value: 'ko', label: '韩语' },
-]
-const modelOptions = [
-  { value: 'base', label: '标准提取（推荐）' }, { value: 'tiny', label: '快速提取 · 适合清晰录音' },
-  { value: 'small', label: '精细提取 · 较慢' }, { value: 'medium', label: '更精细提取 · 耗时较长' },
-]
-const statusLabel: Record<string, string> = { uploading: '正在上传', preparing: '正在准备', recognizing: '正在提取', done: '提取完成', cancelled: '已停止', error: '未完成' }
+const languageOptions = computed(() => ([
+  { value: 'auto', label: t('自动识别（推荐）') }, { value: 'zh', label: t('中文') },
+  { value: 'en', label: t('英语') }, { value: 'ja', label: t('日语') }, { value: 'ko', label: t('韩语') },
+]))
+const modelOptions = computed(() => ([
+  { value: 'base', label: t('标准提取（推荐）') }, { value: 'tiny', label: t('快速提取 · 适合清晰录音') },
+  { value: 'small', label: t('精细提取 · 较慢') }, { value: 'medium', label: t('更精细提取 · 耗时较长') },
+]))
+const statusLabel = computed<Record<string, string>>(() => ({ uploading: t('正在上传'), preparing: t('正在准备'), recognizing: t('正在提取'), done: t('提取完成'), cancelled: t('已停止'), error: t('未完成') }))
 const statusDescription = computed(() => {
   const task = selectedTask.value
   if (!task) return ''
-  if (task.status === 'uploading') return '文件正在传到本机处理程序，上传完成后自动开始识别。'
-  if (task.status === 'preparing') return '正在读取文件并准备识别。首次使用此提取方式时，可能需要下载资源。'
+  if (task.status === 'uploading') return t('文件正在传到本机处理程序，上传完成后自动开始识别。')
+  if (task.status === 'preparing') return t('正在读取文件并准备识别。首次使用此提取方式时，可能需要下载资源。')
   if (task.status === 'recognizing') return task.duration > 0
-    ? `已识别 ${durationLabel(task.recognizedSeconds)} / 共 ${durationLabel(task.duration)}，文字会陆续出现在下方。`
-    : `已识别到 ${durationLabel(task.recognizedSeconds)}，文字会陆续出现在下方。`
-  if (task.status === 'done') return task.text ? '可以检查并修改文字，然后复制或下载。' : '没有识别到讲话内容。请确认文件中有清晰的人声。'
-  return task.error || '已保留识别出的文字。可以重新选择文件再试一次。'
+    ? t('已识别 {0} / 共 {1}，文字会陆续出现在下方。', durationLabel(task.recognizedSeconds), durationLabel(task.duration))
+    : t('已识别到 {0}，文字会陆续出现在下方。', durationLabel(task.recognizedSeconds))
+  if (task.status === 'done') return task.text ? t('可以检查并修改文字，然后复制或下载。') : t('没有识别到讲话内容。请确认文件中有清晰的人声。')
+  return serverText(task.error) || t('已保留识别出的文字。可以重新选择文件再试一次。')
 })
 
 function durationLabel(seconds: number) {
   const rounded = Math.floor(seconds || 0)
-  return `${Math.floor(rounded / 60)}分${String(rounded % 60).padStart(2, '0')}秒`
+  return t('{0}分{1}秒', Math.floor(rounded / 60), String(rounded % 60).padStart(2, '0'))
 }
 function fileSize(size: number) { return `${(size / 1024 / 1024).toFixed(1)} MB` }
-function dateLabel(date: string) { return new Date(date).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) }
+function dateLabel(date: string) { return new Date(date).toLocaleString(locale.value, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }) }
 
 async function addEnvironment() {
   if (installing.value || busy.value || checking.value) return
@@ -101,9 +103,9 @@ async function checkEnvironment() {
 function chooseFile(value?: File) {
   if (!value || busy.value) return
   if (!/\.(mp3|mp4|wav|m4a|aac|flac|ogg|opus|wma|mkv|mov|avi|webm|mpeg|mpg|m4v|wmv|3gp|aiff|aif)$/i.test(value.name)) {
-    message.error('请选择音频或视频文件，例如 MP3、MP4、WAV。'); return
+    message.error(t('请选择音频或视频文件，例如 MP3、MP4、WAV。')); return
   }
-  if (value.size === 0 || value.size > 500 * 1024 * 1024) { message.error('请选择非空且不超过 500 MB 的文件'); return }
+  if (value.size === 0 || value.size > 500 * 1024 * 1024) { message.error(t('请选择非空且不超过 500 MB 的文件')); return }
   file.value = value
   error.value = ''
 }
@@ -175,7 +177,7 @@ async function transcribe() {
   } catch (e) {
     if (pendingTask.value) {
       pendingTask.value.status = uploadController.signal.aborted ? 'cancelled' : 'error'
-      pendingTask.value.error = uploadController.signal.aborted ? '已停止上传' : messageOf(e)
+      pendingTask.value.error = uploadController.signal.aborted ? t('已停止上传') : messageOf(e)
     }
   } finally { uploading.value = false; uploadController = undefined }
 }
@@ -189,14 +191,14 @@ async function cancelTask() {
   finally { cancelling.value = false }
 }
 async function copyText() {
-  try { await navigator.clipboard.writeText(editableText.value); message.success('文字已复制') }
-  catch { message.error('复制失败，请选中文字手动复制') }
+  try { await navigator.clipboard.writeText(editableText.value); message.success(t('文字已复制')) }
+  catch { message.error(t('复制失败，请选中文字手动复制')) }
 }
 function downloadText() {
   const url = URL.createObjectURL(new Blob(['\uFEFF' + editableText.value], { type: 'text/plain;charset=utf-8' }))
   const link = document.createElement('a')
   link.href = url
-  link.download = (selectedTask.value?.filename || '提取结果').replace(/\.[^.]+$/, '') + '.txt'
+  link.download = (selectedTask.value?.filename || t('提取结果')).replace(/\.[^.]+$/, '') + '.txt'
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
@@ -221,68 +223,68 @@ onUnmounted(() => { disposed = true; clearTimeout(environmentTimer); if (pollTim
 <template>
   <section class="media-page" aria-labelledby="media-title">
     <header class="media-heading">
-      <div><h1 id="media-title">音视频转文字</h1><p>选一个录音或视频，文字会在识别时陆续显示。完成后可复制或下载。</p></div>
-      <span class="media-privacy"><CheckCircleFilled /> 文件在本机处理</span>
+      <div><h1 id="media-title">{{ t('音视频转文字') }}</h1><p>{{ t('选一个录音或视频，文字会在识别时陆续显示。完成后可复制或下载。') }}</p></div>
+      <span class="media-privacy"><CheckCircleFilled /> {{ t('文件在本机处理') }}</span>
     </header>
     <a-alert v-if="error" type="error" :message="error" show-icon closable @close="error = ''" />
     <div class="media-layout">
       <div class="media-left">
         <section class="media-panel environment" aria-labelledby="env-title">
           <div class="media-panel-heading">
-            <h2 id="env-title">本地环境</h2>
-            <span class="environment-pill" :class="{ ready: ready && !installing }" role="status">{{ installing ? '准备中' : checking ? '检查中' : ready ? '已就绪' : '待安装' }}</span>
+            <h2 id="env-title">{{ t('本地环境') }}</h2>
+            <span class="environment-pill" :class="{ ready: ready && !installing }" role="status">{{ installing ? t('准备中') : checking ? t('检查中') : ready ? t('已就绪') : t('待安装') }}</span>
           </div>
-          <p v-if="installing" aria-live="polite">{{ install.stage || '正在打开目录选择器…' }}</p>
-          <p v-else-if="ready">{{ environmentDir ? '已启用独立环境' : '已使用系统环境' }} · Whisper + FFmpeg</p>
-          <p v-else-if="!checking">缺少 {{ missing.join('、') || '转写组件' }}</p>
-          <code v-if="environmentDir">当前环境 · {{ environmentDir }}</code>
-          <code v-if="install.directory && (install.running || install.error)">安装目录 · {{ install.directory }}</code>
-          <a-alert v-if="install.error" type="error" :message="install.error" show-icon />
-          <small v-if="installing">安装期间可以切换页面，请保持应用开启。</small>
-          <small v-else-if="canInstall">选择目录并确认后，自动在新子目录中联网安装 Python、Whisper 和 FFmpeg。请预留数 GB 空间，首次转写时再下载模型。</small>
-          <small v-else-if="!checking">自动安装支持 Windows x64。其他系统请在本机安装 Whisper、FFmpeg 并加入 PATH。</small>
+          <p v-if="installing" aria-live="polite">{{ serverText(install.stage) || t('正在打开目录选择器…') }}</p>
+          <p v-else-if="ready">{{ environmentDir ? t('已启用独立环境') : t('已使用系统环境') }} · Whisper + FFmpeg</p>
+          <p v-else-if="!checking">{{ t('缺少') }} {{ missing.join('、') || t('转写组件') }}</p>
+          <code v-if="environmentDir">{{ t('当前环境 ·') }} {{ environmentDir }}</code>
+          <code v-if="install.directory && (install.running || install.error)">{{ t('安装目录 ·') }} {{ install.directory }}</code>
+          <a-alert v-if="install.error" type="error" :message="serverText(install.error)" show-icon />
+          <small v-if="installing">{{ t('安装期间可以切换页面，请保持应用开启。') }}</small>
+          <small v-else-if="canInstall">{{ t('选择目录并确认后，自动在新子目录中联网安装 Python、Whisper 和 FFmpeg。请预留数 GB 空间，首次转写时再下载模型。') }}</small>
+          <small v-else-if="!checking">{{ t('自动安装支持 Windows x64。其他系统请在本机安装 Whisper、FFmpeg 并加入 PATH。') }}</small>
           <div class="environment-actions">
-            <a-button v-if="canInstall" :type="ready ? 'default' : 'primary'" :loading="installing" :disabled="busy || checking" @click="addEnvironment"><FolderAddOutlined />添加本机环境</a-button>
-            <a-button :loading="checking" :disabled="installing" @click="checkEnvironment"><ReloadOutlined />重新检查</a-button>
+            <a-button v-if="canInstall" :type="ready ? 'default' : 'primary'" :loading="installing" :disabled="busy || checking" @click="addEnvironment"><FolderAddOutlined />{{ t('添加本机环境') }}</a-button>
+            <a-button :loading="checking" :disabled="installing" @click="checkEnvironment"><ReloadOutlined />{{ t('重新检查') }}</a-button>
           </div>
         </section>
         <section class="media-panel" aria-labelledby="media-upload-title">
-          <div class="media-panel-heading"><h2 id="media-upload-title"><span class="step-dot">1</span> 选择文件</h2></div>
+          <div class="media-panel-heading"><h2 id="media-upload-title"><span class="step-dot">1</span> {{ t('选择文件') }}</h2></div>
           <button class="media-dropzone" :class="{ dragging: dragActive, chosen: file }" :disabled="busy" @click="fileInput?.click()" @dragover.prevent="dragActive = true" @dragleave="dragActive = false" @drop.prevent="dropped">
-            <CloudUploadOutlined /><strong>{{ file ? file.name : '点击选择，或拖入音视频文件' }}</strong><span>{{ file ? `${fileSize(file.size)} · 点击可更换` : '支持 MP3、MP4、WAV 等常见格式' }}</span><small>每个文件不超过 500 MB</small>
+            <CloudUploadOutlined /><strong>{{ file ? file.name : t('点击选择，或拖入音视频文件') }}</strong><span>{{ file ? t('{0} · 点击可更换', fileSize(file.size)) : t('支持 MP3、MP4、WAV 等常见格式') }}</span><small>{{ t('每个文件不超过 500 MB') }}</small>
           </button>
           <input ref="fileInput" type="file" hidden accept=".mp3,.mp4,.wav,.m4a,.aac,.flac,.ogg,.opus,.wma,.mkv,.mov,.avi,.webm,.mpeg,.mpg,.m4v,.wmv,.3gp,.aiff,.aif" @change="chooseFile(($event.target as HTMLInputElement).files?.[0])" />
           <div class="media-options">
-            <div><label for="media-language">文件中的语言</label><a-select id="media-language" v-model:value="language" :disabled="busy" :options="languageOptions" /><small>不确定时保持“自动识别”即可。</small></div>
-            <div><label for="media-model">提取方式</label><a-select id="media-model" v-model:value="model" :disabled="busy" :options="modelOptions" /><small>日常录音用“标准提取”；声音复杂时可选精细提取。</small></div>
+            <div><label for="media-language">{{ t('文件中的语言') }}</label><a-select id="media-language" v-model:value="language" :disabled="busy" :options="languageOptions" /><small>{{ t('不确定时保持“自动识别”即可。') }}</small></div>
+            <div><label for="media-model">{{ t('提取方式') }}</label><a-select id="media-model" v-model:value="model" :disabled="busy" :options="modelOptions" /><small>{{ t('日常录音用“标准提取”；声音复杂时可选精细提取。') }}</small></div>
           </div>
-          <a-button class="media-start" type="primary" size="large" :disabled="!file || !ready || checking || busy || installing" @click="transcribe">{{ busy ? '已有文件正在提取' : '开始提取文字' }}</a-button>
-          <p class="media-hint">{{ busy ? '你可以返回首页，提取仍会在后台继续。' : '无需其他设置。提取的是讲话内容，不是视频画面上的文字。' }}</p>
+          <a-button class="media-start" type="primary" size="large" :disabled="!file || !ready || checking || busy || installing" @click="transcribe">{{ busy ? t('已有文件正在提取') : t('开始提取文字') }}</a-button>
+          <p class="media-hint">{{ busy ? t('你可以返回首页，提取仍会在后台继续。') : t('无需其他设置。提取的是讲话内容，不是视频画面上的文字。') }}</p>
         </section>
         <section class="media-panel media-records" aria-labelledby="media-record-title">
-          <div class="media-panel-heading"><h2 id="media-record-title">提取记录</h2><small>{{ records.length }} 条</small></div>
-          <p v-if="!records.length" class="media-empty">开始提取后，记录会立即出现在这里。</p>
+          <div class="media-panel-heading"><h2 id="media-record-title">{{ t('提取记录') }}</h2><small>{{ records.length }} {{ t('条') }}</small></div>
+          <p v-if="!records.length" class="media-empty">{{ t('开始提取后，记录会立即出现在这里。') }}</p>
           <button v-for="task in records" :key="task.id" class="media-record" :class="{ selected: selectedId === task.id }" @click="selectRecord(task)">
             <FileTextOutlined /><span><strong>{{ task.filename }}</strong><small>{{ dateLabel(task.createdAt) }} · {{ fileSize(task.size) }}</small></span><span class="record-state" :class="task.status">{{ statusLabel[task.status] }}{{ active(task) && task.progress > 0 ? ` ${task.progress}%` : '' }}</span>
           </button>
-          <p v-if="records.length" class="media-hint">记录保存在本机，点击可查看结果。文字编辑只影响本次复制和下载。</p>
+          <p v-if="records.length" class="media-hint">{{ t('记录保存在本机，点击可查看结果。文字编辑只影响本次复制和下载。') }}</p>
         </section>
       </div>
       <section ref="resultPanel" class="media-panel media-result" aria-labelledby="media-result-title">
-        <div class="media-panel-heading"><h2 id="media-result-title"><span class="step-dot">2</span> 查看文字</h2><span v-if="selectedTask" class="record-state" :class="selectedTask.status">{{ statusLabel[selectedTask.status] }}</span></div>
+        <div class="media-panel-heading"><h2 id="media-result-title"><span class="step-dot">2</span> {{ t('查看文字') }}</h2><span v-if="selectedTask" class="record-state" :class="selectedTask.status">{{ statusLabel[selectedTask.status] }}</span></div>
         <template v-if="selectedTask">
           <h3 class="result-filename">{{ selectedTask.filename }}</h3><small class="media-hint">{{ dateLabel(selectedTask.createdAt) }} · {{ fileSize(selectedTask.size) }}</small>
           <p class="media-hint" role="status">{{ statusDescription }}</p>
           <a-progress v-if="active(selectedTask)" :percent="selectedTask.progress" :show-info="selectedTask.status !== 'preparing' && (selectedTask.status === 'uploading' || selectedTask.duration > 0)" status="active" />
-          <div v-if="active(selectedTask)" ref="liveText" class="media-live-text" aria-label="正在提取的文字"><template v-if="displayText">{{ displayText }}<span class="typing-cursor" aria-hidden="true">▍</span></template><span v-else class="media-placeholder">{{ selectedTask.status === 'uploading' ? '上传后将自动开始识别。' : '正在认真听，第一段文字识别完成后会显示在这里…' }}</span></div>
-          <a-textarea v-else v-model:value="editableText" class="media-result-editor" :rows="16" aria-label="提取文字，可编辑" placeholder="没有识别到讲话内容" />
+          <div v-if="active(selectedTask)" ref="liveText" class="media-live-text" :aria-label="t('正在提取的文字')"><template v-if="displayText">{{ displayText }}<span class="typing-cursor" aria-hidden="true">▍</span></template><span v-else class="media-placeholder">{{ selectedTask.status === 'uploading' ? t('上传后将自动开始识别。') : t('正在认真听，第一段文字识别完成后会显示在这里…') }}</span></div>
+          <a-textarea v-else v-model:value="editableText" class="media-result-editor" :rows="16" :aria-label="t('提取文字，可编辑')" :placeholder="t('没有识别到讲话内容')" />
           <div class="media-result-actions">
-            <a-button v-if="active(selectedTask)" :loading="cancelling" @click="cancelTask">停止提取</a-button>
-            <template v-else><a-button :disabled="!editableText" @click="copyText">复制文字</a-button><a-button type="primary" :disabled="!editableText" @click="downloadText">下载文字文件</a-button></template>
+            <a-button v-if="active(selectedTask)" :loading="cancelling" @click="cancelTask">{{ t('停止提取') }}</a-button>
+            <template v-else><a-button :disabled="!editableText" @click="copyText">{{ t('复制文字') }}</a-button><a-button type="primary" :disabled="!editableText" @click="downloadText">{{ t('下载文字文件') }}</a-button></template>
           </div>
-          <small v-if="active(selectedTask)" class="media-hint">每识别出一段讲话，文字就会逐步显示。较长文件需要更多时间。</small>
+          <small v-if="active(selectedTask)" class="media-hint">{{ t('每识别出一段讲话，文字就会逐步显示。较长文件需要更多时间。') }}</small>
         </template>
-        <div v-else class="media-result-empty"><FileTextOutlined /><h3>{{ loadingRecord ? '正在读取记录…' : '文字会显示在这里' }}</h3><p>选择文件 → 开始提取 → 复制或下载</p><small>返回首页也能继续提取，记录会为你保留。</small></div>
+        <div v-else class="media-result-empty"><FileTextOutlined /><h3>{{ loadingRecord ? t('正在读取记录…') : t('文字会显示在这里') }}</h3><p>{{ t('选择文件 → 开始提取 → 复制或下载') }}</p><small>{{ t('返回首页也能继续提取，记录会为你保留。') }}</small></div>
       </section>
     </div>
   </section>
