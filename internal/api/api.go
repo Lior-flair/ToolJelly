@@ -118,6 +118,8 @@ func (a *API) Router() *gin.Engine {
 	analysis.POST("/projects/:projectId/scans", a.runAnalysisScan)
 	analysis.GET("/projects/:projectId/scans", a.listAnalysisScans)
 	analysis.GET("/scans/:scanId", a.getAnalysisScan)
+	analysis.GET("/projects/:projectId/lookup", a.analysisLookup)
+	analysis.PUT("/projects/:projectId/menus", a.saveAnalysisMenus)
 	analysis.GET("/projects/:projectId/unresolved", a.listUnresolvedMappings)
 	analysis.POST("/projects/:projectId/page-route-mappings", a.createPageRouteMapping)
 	analysis.DELETE("/projects/:projectId/page-route-mappings/:mappingId", a.deletePageRouteMapping)

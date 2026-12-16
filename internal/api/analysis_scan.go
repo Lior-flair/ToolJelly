@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,7 +29,9 @@ var sourceScannerFiles embed.FS
 const maxAnalysisUploadBytes = int64(500 << 20)
 
 type scannerOutput struct {
-	Units []struct {
+	MenuHints json.RawMessage `json:"menuHints"`
+	Lookup    json.RawMessage `json:"lookup"`
+	Units     []struct {
 		Path, Kind string
 		Imports    []string
 	} `json:"units"`
@@ -417,7 +420,7 @@ func (a *API) persistAnalysisScan(scan *model.AnalysisScan, output scannerOutput
 		scan.UsageCount = len(output.Usages)
 		scan.WarningCount = len(output.Warnings)
 		scan.CompletedAt = &now
-		if err := tx.Model(scan).Updates(map[string]any{"status": scan.Status, "file_count": scan.FileCount, "page_count": pages, "endpoint_count": scan.EndpointCount, "usage_count": scan.UsageCount, "warning_count": scan.WarningCount, "completed_at": &now}).Error; err != nil {
+		if err := tx.Model(scan).Updates(map[string]any{"menu_hints": string(output.MenuHints), "lookup_json": string(output.Lookup), "status": scan.Status, "file_count": scan.FileCount, "page_count": pages, "endpoint_count": scan.EndpointCount, "usage_count": scan.UsageCount, "warning_count": scan.WarningCount, "completed_at": &now}).Error; err != nil {
 			return err
 		}
 		return relinkProjectRoutes(tx, scan.ProjectID, scan.ID)
@@ -430,11 +433,129 @@ func (a *API) listAnalysisScans(c *gin.Context) {
 		return
 	}
 	var scans []model.AnalysisScan
-	if err := a.DB.Where("project_id = ?", projectID).Order("created_at desc").Find(&scans).Error; err != nil {
+	if err := a.DB.Omit("LookupJSON").Where("project_id = ?", projectID).Order("created_at desc").Find(&scans).Error; err != nil {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
 	c.JSON(http.StatusOK, scans)
+}
+
+func (a *API) analysisLookup(c *gin.Context) {
+	id, ok := uintParam(c, "projectId")
+	if !ok {
+		return
+	}
+	var scan model.AnalysisScan
+	err := a.DB.Where("project_id = ? AND status = ?", id, "complete").Order("created_at desc, id desc").First(&scan).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && scan.LookupJSON == "") {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	if err != nil {
+		fail(c, 500, err.Error())
+		return
+	}
+	var project model.AnalysisProject
+	var units []model.AnalysisCodeUnit
+	if a.DB.Select("menu_json", "menu_source").First(&project, id).Error != nil ||
+		a.DB.Select("path", "imports_json").Where("scan_id = ? AND project_id = ?", scan.ID, id).Find(&units).Error != nil {
+		fail(c, 500, "cannot load menu index")
+		return
+	}
+	imports := map[string][]string{}
+	for _, unit := range units {
+		var paths []string
+		if json.Unmarshal([]byte(unit.ImportsJSON), &paths) == nil {
+			imports[unit.Path] = paths
+		}
+	}
+	if project.MenuJSON == "" {
+		project.MenuJSON = "[]"
+	}
+	if scan.MenuHints == "" {
+		scan.MenuHints = "{}"
+	}
+	if project.MenuSource == "" {
+		project.MenuSource = "null"
+	}
+	c.JSON(200, gin.H{"scan": scan, "rows": json.RawMessage(scan.LookupJSON), "imports": imports, "menuSource": json.RawMessage(project.MenuSource),
+		"menus": json.RawMessage(project.MenuJSON), "hints": json.RawMessage(scan.MenuHints)})
+}
+
+// Persist only menu metadata. Login responses can also contain credentials.
+type analysisMenu struct {
+	Title     string `json:"title"`
+	Path      string `json:"path"`
+	Component string `json:"component"`
+	Override  string `json:"override,omitempty"`
+}
+
+type menuSource struct {
+	Site     string `json:"site"`
+	Endpoint string `json:"endpoint"`
+	Method   string `json:"method"`
+}
+
+func (s menuSource) valid() bool {
+	for _, value := range []string{s.Site, s.Endpoint} {
+		u, err := url.Parse(value)
+		if err != nil || u.Hostname() == "" || u.User != nil || strings.ContainsAny(value, "?\\") || len(value) > 2048 {
+			return false
+		}
+		if u.Scheme != "https" && u.Scheme != "http" {
+			return false
+		}
+	}
+	return s.Method == "GET" || s.Method == "POST"
+}
+
+func (a *API) saveAnalysisMenus(c *gin.Context) {
+	id, ok := uintParam(c, "projectId")
+	if !ok {
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 8<<20)
+	var payload struct {
+		Menus  []analysisMenu `json:"menus"`
+		Source *menuSource    `json:"source"`
+	}
+	raw, err := io.ReadAll(c.Request.Body)
+	if err == nil && strings.HasPrefix(strings.TrimSpace(string(raw)), "[") {
+		err = json.Unmarshal(raw, &payload.Menus)
+	} else if err == nil {
+		err = json.Unmarshal(raw, &payload)
+	}
+	menus := payload.Menus
+	if err != nil || menus == nil || len(menus) > 10000 {
+		fail(c, 400, "invalid menu list")
+		return
+	}
+	for _, menu := range menus {
+		if strings.TrimSpace(menu.Title) == "" {
+			fail(c, 400, "missing menu title")
+			return
+		}
+	}
+	data, _ := json.Marshal(menus)
+	updates := map[string]any{"menu_json": string(data)}
+	if payload.Source != nil {
+		if !payload.Source.valid() {
+			fail(c, 400, "invalid menu source")
+			return
+		}
+		settings, _ := json.Marshal(payload.Source)
+		updates["menu_source"] = string(settings)
+	}
+	result := a.DB.Model(&model.AnalysisProject{}).Where("id = ?", id).UpdateColumns(updates)
+	if result.Error != nil {
+		fail(c, 500, result.Error.Error())
+		return
+	}
+	if result.RowsAffected == 0 {
+		fail(c, 404, "project not found")
+		return
+	}
+	c.Status(204)
 }
 
 func (a *API) getAnalysisScan(c *gin.Context) {

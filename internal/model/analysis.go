@@ -3,6 +3,8 @@ package model
 import "time"
 
 type AnalysisProject struct {
+	MenuSource        string     `gorm:"type:text" json:"-"`
+	MenuJSON          string     `gorm:"type:text" json:"-"`
 	ID                uint       `gorm:"primaryKey" json:"id"`
 	Name              string     `gorm:"not null" json:"name"`
 	Key               string     `gorm:"not null;uniqueIndex" json:"key"`

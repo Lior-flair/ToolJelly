@@ -13,6 +13,63 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestAnalysisLookupUsesLastSuccessfulProjectScan(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.AnalysisScan{}, &model.AnalysisCodeUnit{}, &model.AnalysisProject{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"first", "second"} {
+		if err := db.Create(&model.AnalysisProject{Name: key, Key: key}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	scans := []model.AnalysisScan{
+		{ProjectID: 1, Status: "complete", LookupJSON: `[{"path":"/old"}]`},
+		{ProjectID: 1, Status: "complete", LookupJSON: `[{"path":"/users"}]`},
+		{ProjectID: 1, Status: "failed"},
+		{ProjectID: 2, Status: "complete", LookupJSON: `[]`},
+		{ProjectID: 3, Status: "complete"},
+	}
+	if err := db.Create(&scans).Error; err != nil {
+		t.Fatal(err)
+	}
+	router := (&API{DB: db}).Router()
+	save := requestJSON(router, http.MethodPut, "/api/analysis/projects/1/menus", []map[string]string{
+		{"title": "Accounts", "path": "/users", "token": "not-persisted"},
+	})
+	if save.Code != http.StatusNoContent {
+		t.Fatal(save.Body.String())
+	}
+	const sourceURL = "https://portal.example.org/api/menus"
+	payload := map[string]any{
+		"menus":  []map[string]string{{"title": "Accounts", "path": "/users"}},
+		"source": map[string]string{"site": "https://portal.example.org/#/login", "method": "GET", "endpoint": sourceURL, "token": "not-persisted"},
+	}
+	if out := requestJSON(router, http.MethodPut, "/api/analysis/projects/1/menus", payload); out.Code != http.StatusNoContent {
+		t.Fatal(out.Body.String())
+	}
+	payload["source"] = map[string]string{"site": "https://portal.example.org/login", "method": "GET", "endpoint": sourceURL + "?key=not-persisted"}
+	if out := requestJSON(router, http.MethodPut, "/api/analysis/projects/1/menus", payload); out.Code != http.StatusBadRequest {
+		t.Fatalf("unexpected status: %d", out.Code)
+	}
+	for id, expected := range map[int]string{1: `"rows":[{"path":"/users"}]`, 2: `"rows":[]`, 3: "", 4: ""} {
+		res := requestJSON(router, http.MethodGet, fmt.Sprintf("/api/analysis/projects/%d/lookup", id), nil)
+		if bytes.Contains(res.Body.Bytes(), []byte("not-persisted")) || bytes.Contains(res.Body.Bytes(), []byte("Accounts")) != (id == 1) || bytes.Contains(res.Body.Bytes(), []byte(sourceURL)) != (id == 1) {
+			t.Fatalf("unexpected menu in project %d: %s", id, res.Body.String())
+		}
+		status := http.StatusOK
+		if expected == "" {
+			status = http.StatusNoContent
+		}
+		if res.Code != status || !bytes.Contains(res.Body.Bytes(), []byte(expected)) {
+			t.Fatalf("project %d: %d %s", id, res.Code, res.Body.String())
+		}
+	}
+}
+
 func TestAnalysisBidirectionalQueriesReturnShortestDependencyChain(t *testing.T) {
 	database, err := gorm.Open(sqlite.Open("file:query-test?mode=memory&cache=shared"))
 	if err != nil {

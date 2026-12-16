@@ -3,6 +3,8 @@ package model
 import "time"
 
 type AnalysisScan struct {
+	MenuHints     string     `gorm:"type:text" json:"-"`
+	LookupJSON    string     `gorm:"type:text" json:"-"`
 	ID            uint       `gorm:"primaryKey" json:"id"`
 	ProjectID     uint       `gorm:"not null;index" json:"projectId"`
 	Status        string     `gorm:"not null;index" json:"status"`

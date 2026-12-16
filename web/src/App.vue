@@ -191,7 +191,7 @@ onMounted(() => {
           <LocalizationTool v-else-if="page === 'locale'" />
           <section v-else-if="page === 'analysis'">
             <header class="workspace-heading">
-              <div><h1>{{ t('前端源码分析') }}</h1><p>{{ t('在本机扫描项目，查看页面、路由与接口的关联及变更影响。') }}</p></div>
+              <div><h1>{{ t('前端源码分析') }}</h1><p>{{ t('搜索接口或页面，查看使用场景和源码位置。') }}</p></div>
             </header>
             <AnalysisWorkspace />
           </section>
