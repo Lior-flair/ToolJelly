@@ -4,10 +4,10 @@ import zhCN from 'ant-design-vue/es/locale/zh_CN'
 import enUS from 'ant-design-vue/es/locale/en_US'
 import { locale, toggleLanguage, t } from './i18n'
 import WindowFrame from './WindowFrame.vue'
-import { computed, onMounted, ref, watchEffect } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watchEffect } from 'vue'
 import { theme as antTheme, message } from 'ant-design-vue'
 import {
-  CloudServerOutlined,
+  CloudServerOutlined, FolderOpenOutlined, MenuFoldOutlined, MenuUnfoldOutlined,
   CodeOutlined, FileSearchOutlined,
   AudioOutlined,
   QrcodeOutlined,
@@ -23,12 +23,72 @@ import ServerManager from './components/ServerManager.vue'
 import MediaTranscriber from './components/MediaTranscriber.vue'
 import QrcodePreview from './components/QrcodePreview.vue'
 import LocalizationTool from './components/LocalizationTool.vue'
+import ResourcePicker from './components/ResourcePicker.vue'
+import ProjectManager from './components/ProjectManager.vue'
+import { kinds, environments, type Project } from './resources'
 import type { Server } from './types'
 
+
+const collapsed = ref(false)
+const ready = ref(false)
+const projectId = ref(0)
+const projects = ref<Project[]>([])
+const project = computed(()=>projects.value.find(p=>p.id===projectId.value))
+const projectManager = ref<InstanceType<typeof ProjectManager>>()
+const serverManager = ref<InstanceType<typeof ServerManager>>()
+const analysis = ref<InstanceType<typeof AnalysisWorkspace>>()
+const disconnecting = ref(false)
+const resourceBusy = computed(()=>!!(developer.value?.pending || developer.value?.dirty || wizard.value?.busy || wizard.value?.title || analysis.value?.locked || serverManager.value?.working || disconnecting.value))
+const projectItems = computed(()=>projects.value.map((p,i)=>({
+  id:p.id, name:p.name, hint:[kinds.value[p.kind],p.root].filter(Boolean).join(' · '),
+  group:i<3 && p.lastUsed ? t('最近使用') : kinds.value[p.kind],
+})))
+const serverItems = computed(()=>[...servers.value].sort((a,b)=>(b.lastConnected||'').localeCompare(a.lastConnected||'')).map((s,i)=>({
+  id:s.id,name:s.name||s.ip,hint:s.username+'@'+s.ip+':'+s.port,
+  group:i===0 && s.lastConnected ? t('上次连接') : environments.value[s.environment]||t('其他'),
+})))
+let writes = Promise.resolve()
+function persist(patch:{collapsed?:boolean;projectId?:number}) {
+  writes = writes.then(async()=>{await api.put('/workspace',patch)}).catch(e=>{message.error(messageOf(e))})
+}
+function toggleRail() {
+  collapsed.value=!collapsed.value
+  persist({collapsed:collapsed.value})
+}
+function selectProject(id:number) {
+  if(resourceBusy.value) return
+  projectId.value=id
+  if(project.value) {
+    project.value.lastUsed=new Date().toISOString()
+    projects.value=[project.value,...projects.value.filter(p=>p.id!==id)]
+  }
+  persist({projectId:id})
+}
+async function loadProjects(select?:number) {
+  try {
+    const {data}=await api.get<Project[]>('/analysis/projects')
+    projects.value=(data||[]).map(p=>({...p,kind:p.kind||'frontend'})).sort((a,b)=>(b.lastUsed||'').localeCompare(a.lastUsed||''))
+    if(select) selectProject(select)
+    else if(!project.value) projectId.value=0
+  } catch(e){message.error(messageOf(e))}
+}
+async function openResources(next:'projects'|'servers',add=false){
+  navigate(next)
+  await nextTick()
+  if(page.value===next && add){
+    if(next==='projects') projectManager.value?.add()
+    else serverManager.value?.add()
+  }
+}
+function connect(id:number){
+  const server=servers.value.find(s=>s.id===id)
+  if(server && !resourceBusy.value) serverManager.value?.connect(server)
+}
 
 const servers = ref<Server[]>([])
 const selectedServer = ref<Server>()
 const serverManagerOpen = ref(false)
+let serverLoad = 0
 const loadingServers = ref(false)
 
 const tools = computed(() => ([
@@ -39,10 +99,11 @@ const tools = computed(() => ([
 ] as const))
 const release = computed(() => ([
   { key: 'sites', title: t('网站管理'), icon: GlobalOutlined },
-  { key: 'servers', title: t('服务器管理'), icon: CloudServerOutlined },
+
 ] as const))
 const groups = computed(() => ([
   { name: t('概览'), items: [{ key: 'home', title: t('工作台'), icon: AppstoreOutlined }] },
+  { name:t('资源管理'), items:[{key:'projects',title:t('项目管理'),icon:FolderOpenOutlined},{key:'servers',title:t('服务器管理'),icon:CloudServerOutlined}] },
   { name: t('网站发布'), items: release.value },
   { name: t('本地工具'), items: tools.value },
   { name: t('开发'), items: [{ key: 'dev', title: t('开发者模式'), icon: CodeOutlined }] },
@@ -65,7 +126,7 @@ function navigate(next: Page) {
   if (developer.value?.pending) return message.info(t('正在处理配置，请稍候'))
   if (developer.value?.dirty) return message.warning(t('请先保存或重置配置'))
   if (wizard.value?.busy) return message.warning(t('请先完成或取消发布'))
-  if (next === 'servers' || (next === 'sites' && !selectedServer.value)) return openServerManager()
+  if (analysis.value?.locked || serverManager.value?.working || disconnecting.value) return message.info(t('正在处理，请稍候'))
   page.value = next
   resetScroll()
 }
@@ -99,27 +160,25 @@ const themeConfig = computed(() => ({
   },
 }))
 
-const serverLabel = computed(() => selectedServer.value
-  ? selectedServer.value.name || selectedServer.value.ip
-  : t('尚未连接服务器'))
-
 async function loadServers() {
+  const request=++serverLoad
   loadingServers.value = true
   try {
-    servers.value = (await api.get('/servers')).data
+    const {data}=await api.get<Server[]>('/servers')
+    if(request!==serverLoad) return
+    servers.value=data
+    const live=servers.value.find(s=>s.connected)
+    if (live?.id!==selectedServer.value?.id && !developer.value?.dirty && !wizard.value?.busy) selectedServer.value=live
   } catch (error) {
     message.error(messageOf(error))
   } finally {
-    loadingServers.value = false
+    if(request===serverLoad) loadingServers.value = false
   }
 }
 
 function onConnected(server: Server) {
-  selectedServer.value = server
-  if (page.value !== 'dev') {
-    page.value = 'sites'
-    resetScroll()
-  }
+  selectedServer.value=server
+  loadServers()
 }
 
 function onServerUpdated(id: number, server?: Server) {
@@ -129,40 +188,50 @@ function onServerUpdated(id: number, server?: Server) {
 }
 
 async function disconnect() {
-  if (!selectedServer.value) return
+  if (!selectedServer.value || resourceBusy.value) return
+  disconnecting.value=true
   try {
     await api.delete(`/servers/${selectedServer.value.id}/connect`)
-  } catch {
-    // The remote session may already be gone; reset the local UI either way.
-  }
+  } catch(e){message.error(messageOf(e));return} finally {disconnecting.value=false}
   selectedServer.value = undefined
+  loadServers()
   if (page.value === 'sites') page.value = 'home'
   message.success(t('已断开服务器'))
 }
 
 function openServerManager() {
-  serverManagerOpen.value = true
+  navigate('servers')
 }
 
-onMounted(() => {
+function refreshConnection(){
+  if(!resourceBusy.value && !loadingServers.value) loadServers()
+}
+onUnmounted(()=>window.removeEventListener('focus',refreshConnection))
+onMounted(async () => {
   loadServers()
+  window.addEventListener('focus',refreshConnection)
+  try {const {data}=await api.get('/workspace'); collapsed.value=data.collapsed;projectId.value=data.projectId}
+  catch(e){message.error(messageOf(e))}
+  await loadProjects()
+  ready.value=true
 })
 </script>
 
 <template>
   <a-config-provider :locale="locale === 'zh-CN' ? zhCN : enUS" :theme="themeConfig">
     <WindowFrame />
-    <div class="app-shell" :class="{ home: page === 'home' }">
+    <div class="app-shell" :class="{ collapsed, home: page === 'home' }">
       <aside class="rail">
-        <button class="wordmark" @click="navigate('home')">
+        <div class="rail-top"><button class="wordmark" @click="navigate('home')">
           <img :src="appIcon" width="32" height="32" alt="" draggable="false" />
           {{ t('工具冻') }}
         </button>
+        <button class="rail-toggle" :disabled="!ready" :aria-expanded="!collapsed" :title="collapsed?t('展开侧栏'):t('收起侧栏')" @click="toggleRail"><MenuUnfoldOutlined v-if="collapsed"/><MenuFoldOutlined v-else/></button></div>
         <nav :aria-label="t('主要功能')">
           <section v-for="group in groups" :key="group.name">
             <small>{{ group.name }}</small>
-            <button v-for="item in group.items" :key="item.key" :aria-current="page === item.key ? 'page' : undefined" @click="navigate(item.key)">
-              <component :is="item.icon" />{{ item.title }}
+            <button v-for="item in group.items" :key="item.key" :title="item.title" :aria-label="item.title" :aria-current="page === item.key ? 'page' : undefined" @click="navigate(item.key)">
+              <component :is="item.icon" /><span class="nav-label">{{ item.title }}</span>
             </button>
           </section>
         </nav>
@@ -179,26 +248,31 @@ onMounted(() => {
               <path v-else d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z"/>
             </svg>
           </button>
-          <div class="server-actions" v-if="!wizard?.title && page !== 'dev'">
-            <button class="server-switch" @click="openServerManager"><i :class="{ live: selectedServer }"></i>{{ loadingServers ? t('读取中…') : serverLabel }} <CloudServerOutlined />{{ t('管理服务器') }}</button>
-            <a-button v-if="selectedServer" type="text" @click="disconnect">{{ t('断开') }}</a-button>
-          </div>
+          <ResourcePicker :items="projectItems" :current="projectId" :disabled="!ready || resourceBusy" @select="selectProject" @clear="selectProject(0)" @manage="openResources('projects')" @add="openResources('projects',true)"/>
+          <ResourcePicker server :items="serverItems" :current="selectedServer?.id" :loading="loadingServers || !!serverManager?.connectingId" :disabled="resourceBusy" @select="connect" @clear="disconnect" @manage="openServerManager" @add="openResources('servers',true)"/>
           </div>
         </header>
         <main id="main-content">
-          <MediaTranscriber v-if="page === 'media'" />
+          <ServerManager ref="serverManager" :visible="page==='servers'" v-model:open="serverManagerOpen" :servers="servers"
+            :connected-id="selectedServer?.id" @connected="onConnected" @updated="onServerUpdated" @servers-changed="loadServers" @disconnect="disconnect"/>
+          <ProjectManager v-if="page==='projects'" ref="projectManager" :projects="projects" :current="projectId" @refresh="loadProjects" @select="selectProject"/>
+          <a-empty v-else-if="page==='sites' && !selectedServer" :description="t('尚未连接服务器')"><a-button @click="openServerManager">{{ t('选择服务器') }}</a-button></a-empty>
+          <MediaTranscriber v-else-if="page === 'media'" />
           <QrcodePreview v-else-if="page === 'qr'" :dark="dark" />
           <LocalizationTool v-else-if="page === 'locale'" />
           <section v-else-if="page === 'analysis'">
             <header class="workspace-heading">
               <div><h1>{{ t('前端源码分析') }}</h1><p>{{ t('搜索接口或页面，查看使用场景和源码位置。') }}</p></div>
             </header>
-            <AnalysisWorkspace />
+            <a-empty v-if="!project || (project.root && !project.valid) || (project.kind!=='frontend' && !project.frontend)" :description="!project?t('选择项目'):!project.valid?t('目录失效'):t('请配置前端子目录')">
+              <a-button @click="navigate('projects')">{{ t('项目管理') }}</a-button>
+            </a-empty>
+            <AnalysisWorkspace v-else ref="analysis" :key="project.id" :selected="project" />
           </section>
-          <DeveloperConsole v-else-if="page === 'dev'" ref="developer" :server="selectedServer"
+          <DeveloperConsole v-else-if="page === 'dev'" ref="developer" :key="selectedServer?.id" :server="selectedServer"
             @connect="openServerManager" @disconnect="disconnect" />
           <WebsiteManager v-else-if="page === 'sites' && selectedServer" ref="wizard" :key="selectedServer.id" :server="selectedServer" />
-          <section v-else class="overview">
+          <section v-else-if="page==='home'" class="overview">
             <h1>{{ t('工作台') }}</h1>
             <div class="launch">
               <div>
@@ -237,14 +311,7 @@ onMounted(() => {
           </section>
         </main>
       </div>
-      <ServerManager
-        v-model:open="serverManagerOpen"
-        :servers="servers"
-        :connected-id="selectedServer?.id"
-        @connected="onConnected"
-        @updated="onServerUpdated"
-        @servers-changed="loadServers"
-      />
+
     </div>
   </a-config-provider>
 </template>

@@ -29,11 +29,21 @@ func (m *Manager) Connect(id uint, address, username, password string) error {
 		return fmt.Errorf("ssh dial: %w", err)
 	}
 	m.mu.Lock()
-	if old := m.clients[id]; old != nil {
+	// Replace the active session only after the new login succeeds.
+	for previous, old := range m.clients {
+		delete(m.clients, previous)
 		_ = old.Close()
 	}
 	m.clients[id] = client
 	m.mu.Unlock()
+	go func() {
+		_ = client.Wait()
+		m.mu.Lock()
+		if m.clients[id] == client {
+			delete(m.clients, id)
+		}
+		m.mu.Unlock()
+	}()
 	return nil
 }
 
@@ -96,6 +106,15 @@ func (m *Manager) UploadWithProgress(id uint, remotePath string, source io.Reade
 	defer target.Close()
 	_, err = io.Copy(target, &progressReader{source: source, progress: progress})
 	return err
+}
+
+func (m *Manager) ActiveID() uint {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for id := range m.clients {
+		return id
+	}
+	return 0
 }
 
 func (m *Manager) Connected(id uint) bool {

@@ -55,6 +55,8 @@ func TestServerEdit(t *testing.T) {
 		t.Fatal(w.Body)
 	}
 	input["name"] = "changed"
+	input["environment"] = "production"
+	input["note"] = "metadata"
 	input["password"] = ""
 	input["username"] = "bob"
 	check := func(expected string) {
@@ -65,7 +67,7 @@ func TestServerEdit(t *testing.T) {
 		}
 		server := servers[0]
 		value, err := cipher.Decrypt(server.EncryptedPassword)
-		if err != nil || server.Username != "bob" || server.Name != "changed" || server.IP != "example.test" || value != expected {
+		if err != nil || server.Username != "bob" || server.Environment != "production" || server.Note != "metadata" || server.Name != "changed" || server.IP != "example.test" || value != expected {
 			t.Fatal("unexpected saved record")
 		}
 	}
@@ -79,6 +81,10 @@ func TestServerEdit(t *testing.T) {
 	save()
 	check("test-password")
 	input["ip"] = "other.test"
+	input["id"] = 1
+	if w := requestJSON(router, http.MethodPost, "/api/servers/test", input); w.Code != 400 {
+		t.Fatal("test connection reused credentials on a different host")
+	}
 	if w := requestJSON(router, http.MethodPut, "/api/servers/1", input); w.Code != 400 {
 		t.Fatal("credential reuse on changed host")
 	}

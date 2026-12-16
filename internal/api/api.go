@@ -20,6 +20,8 @@ import (
 )
 
 type API struct {
+	pickMu           sync.Mutex
+	pickedRoot       string
 	DataDir          string
 	mediaEnv         mediaEnvironment
 	DB               *gorm.DB
@@ -64,9 +66,12 @@ func (a *API) Router() *gin.Engine {
 	api.GET("/media/tasks", a.listMediaTasks)
 	api.GET("/media/tasks/:taskId", a.getMediaTask)
 	api.POST("/media/tasks/:taskId/cancel", a.cancelMediaTask)
+	api.GET("/workspace", localTool, a.workspace)
+	api.PUT("/workspace", localTool, a.workspace)
 	api.GET("/servers", a.listServers)
 	api.GET("/servers/export", a.exportServers)
 	api.POST("/servers", a.createServer)
+	api.POST("/servers/test", localTool, a.testServer)
 	api.POST("/servers/import", a.importServers)
 	api.PUT("/servers/:id", a.updateServer)
 	api.DELETE("/servers/:id", a.deleteServer)
@@ -90,6 +95,8 @@ func (a *API) Router() *gin.Engine {
 	api.GET("/system/npm-cache", localTool, a.npmCacheStatus)
 	api.DELETE("/system/npm-cache", localTool, a.clearNPMCache)
 	analysis := api.Group("/analysis", localTool)
+	analysis.POST("/pick-project", a.pickProject)
+	analysis.POST("/projects/:projectId/folder", a.projectFolder)
 	analysis.GET("/projects", a.listAnalysisProjects)
 	analysis.POST("/projects", a.createAnalysisProject)
 	analysis.PUT("/projects/:projectId", a.updateAnalysisProject)

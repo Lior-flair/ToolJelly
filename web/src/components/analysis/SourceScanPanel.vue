@@ -7,7 +7,7 @@ import { api, messageOf } from '../../api'
 
 
 type Event = { type: string; stage: string; status: string; message?: string; current?: number; total?: number; path?: string }
-const props = defineProps<{ projectId: number }>()
+const props = defineProps<{ projectId: number; saved: boolean }>()
 const archive = shallowRef<File>()
 const emit = defineEmits<{ completed: []; busy: [value: boolean] }>()
 const local = ref(false)
@@ -35,11 +35,11 @@ function consume(text: string, state: { offset: number }, final = false) {
   for (const line of lines) if (line.trim()) events.value.push(JSON.parse(line))
 }
 
-async function runScan(directory = false) {
+async function runScan(directory = false, saved = false) {
   if (busy.value) return
   const file = archive.value
   if (!directory && !file) return
-  local.value = directory
+  local.value = directory && !saved
   emit('busy', true)
   busy.value = true; uploadPercent.value = 0; events.value = []
   let uploadId = ''
@@ -56,7 +56,7 @@ async function runScan(directory = false) {
       uploadPercent.value = 100
     }
     const stream = { offset: 0 }
-    const response = await api.post(`/analysis/projects/${props.projectId}/scans`, directory ? { local: true } : { uploadId }, { timeout: 30 * 60_000, responseType: 'text', transformResponse: [value => value], onDownloadProgress: progress => {
+    const response = await api.post(`/analysis/projects/${props.projectId}/scans`, directory ? { local: true, saved } : { uploadId }, { timeout: 30 * 60_000, responseType: 'text', transformResponse: [value => value], onDownloadProgress: progress => {
       const xhr = progress.event?.currentTarget as XMLHttpRequest | undefined
       if (xhr?.responseText) consume(xhr.responseText, stream)
     } })
@@ -82,9 +82,10 @@ async function runScan(directory = false) {
 
 <template>
   <div class="picker">
-    <span v-if="busy" role="status">{{ serverText(events.at(-1)?.message) || (local ? t('请选择本机目录…') : uploadPercent + '%') }}</span>
+    <span v-if="busy" role="status">{{ serverText(events.at(-1)?.message) || (local ? t('请选择本机目录…') : saved && !archive ? t('扫描当前项目') : uploadPercent + '%') }}</span>
     <a-button :disabled="busy" @click="fileInput?.click()">{{ t('选择 ZIP') }}</a-button>
-    <a-button type="primary" :loading="busy" @click="runScan(true)">{{ t('选择目录并扫描') }}</a-button>
+    <a-button v-if="saved" type="primary" :loading="busy" @click="runScan(true,true)">{{ t('扫描当前项目') }}</a-button>
+    <a-button :disabled="busy" @click="runScan(true)">{{ t('选择目录并扫描') }}</a-button>
     <input ref="fileInput" hidden type="file" accept=".zip" @change="selectZip" />
   </div>
 </template>

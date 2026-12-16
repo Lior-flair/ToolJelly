@@ -14,7 +14,7 @@ func Open(path string) (*gorm.DB, error) {
 		return nil, err
 	}
 	if err := database.AutoMigrate(
-		&model.Server{}, &model.NginxService{},
+		&model.Workspace{}, &model.Server{}, &model.NginxService{},
 		&model.MediaTask{},
 		&model.AnalysisProject{}, &model.RouteParseTemplate{}, &model.RouteSnapshot{},
 		&model.ImportedRoute{}, &model.RoutePermission{}, &model.PageRouteMapping{},

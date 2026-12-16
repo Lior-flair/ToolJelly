@@ -201,6 +201,7 @@ func (a *API) runAnalysisScan(c *gin.Context) {
 	var input struct {
 		UploadID string `json:"uploadId"`
 		Local    bool   `json:"local"`
+		Saved    bool   `json:"saved"`
 	}
 	if c.ShouldBindJSON(&input) != nil || input.Local == (input.UploadID != "") {
 		fail(c, 400, "choose local scan or uploadId")
@@ -211,25 +212,32 @@ func (a *API) runAnalysisScan(c *gin.Context) {
 	var sourceRoot string
 	var err error
 	if input.Local {
-		var count int64
-		a.DB.Model(&model.AnalysisProject{}).Where("id = ?", projectID).Count(&count)
-		if count == 0 {
+		var p model.AnalysisProject
+		if a.DB.First(&p, projectID).Error != nil {
 			fail(c, 404, "project not found")
 			return
 		}
-		description := "选择前端项目目录，确认后立即开始本地只读扫描。"
-		if strings.HasPrefix(c.GetHeader("Accept-Language"), "en") {
-			description = "Select a frontend project folder to start a read-only local scan."
-		}
-		output, pickErr := mediaPowerShell(c.Request.Context(), strings.Replace(folderPicker, "__DESCRIPTION__", description, 1)).Output()
-		if pickErr != nil {
-			fail(c, 500, "无法打开 Windows 目录选择器")
-			return
-		}
-		sourceRoot = strings.TrimPrefix(string(output), "\ufeff")
-		if sourceRoot == "" {
-			c.Status(http.StatusNoContent)
-			return
+		if input.Saved {
+			sourceRoot, ok = projectDir(p.Root, p.Frontend)
+			if !ok || (p.Kind != "frontend" && p.Frontend == "") {
+				fail(c, 400, "无法读取所选目录")
+				return
+			}
+		} else {
+			description := "选择前端项目目录，确认后立即开始本地只读扫描。"
+			if strings.HasPrefix(c.GetHeader("Accept-Language"), "en") {
+				description = "Select a frontend project folder to start a read-only local scan."
+			}
+			output, pickErr := mediaPowerShell(c.Request.Context(), strings.Replace(folderPicker, "__DESCRIPTION__", description, 1)).Output()
+			if pickErr != nil {
+				fail(c, 500, "无法打开 Windows 目录选择器")
+				return
+			}
+			sourceRoot = strings.TrimPrefix(string(output), "\ufeff")
+			if sourceRoot == "" {
+				c.Status(http.StatusNoContent)
+				return
+			}
 		}
 		info, statErr := os.Stat(sourceRoot)
 		if statErr != nil || !info.IsDir() || !filepath.IsAbs(sourceRoot) {

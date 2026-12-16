@@ -8,19 +8,23 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"zero-devops-shell/internal/model"
+	"zero-devops-shell/internal/sshmanager"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
 type serverInput struct {
-	Name     string `json:"name"`
-	IP       string `json:"ip" binding:"required"`
-	Port     int    `json:"port" binding:"required,min=1,max=65535"`
-	Username string `json:"username" binding:"required"`
-	Password string `json:"password"`
+	Environment string `json:"environment"`
+	Note        string `json:"note"`
+	Name        string `json:"name"`
+	IP          string `json:"ip" binding:"required"`
+	Port        int    `json:"port" binding:"required,min=1,max=65535"`
+	Username    string `json:"username" binding:"required"`
+	Password    string `json:"password"`
 }
 
 var hostnameLabelRE = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
@@ -70,9 +74,15 @@ func (a *API) listServers(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "could not load servers")
 		return
 	}
+	var active uint
+	if a.SSH != nil {
+		active = a.SSH.ActiveID()
+	}
 	views := make([]model.ServerView, 0, len(servers))
 	for _, server := range servers {
-		views = append(views, server.View())
+		view := server.View()
+		view.Connected = server.ID == active
+		views = append(views, view)
 	}
 	c.JSON(http.StatusOK, views)
 }
@@ -93,7 +103,7 @@ func (a *API) createServer(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "could not protect password")
 		return
 	}
-	server := model.Server{Name: strings.TrimSpace(input.Name), IP: address, Port: input.Port, Username: strings.TrimSpace(input.Username), EncryptedPassword: encrypted}
+	server := model.Server{Environment: input.Environment, Note: input.Note, Name: strings.TrimSpace(input.Name), IP: address, Port: input.Port, Username: strings.TrimSpace(input.Username), EncryptedPassword: encrypted}
 	if err := a.DB.Create(&server).Error; err != nil {
 		fail(c, http.StatusConflict, "server endpoint already exists")
 		return
@@ -139,11 +149,12 @@ func (a *API) updateServer(c *gin.Context) {
 			return
 		}
 	}
+	server.Environment, server.Note = input.Environment, input.Note
 	server.Name, server.IP, server.Port, server.Username = strings.TrimSpace(input.Name), address, input.Port, username
 	if retry && !a.loginServer(c, server, input.Password) {
 		return
 	}
-	result := a.DB.Model(&server).Select("Name", "IP", "Port", "Username", "EncryptedPassword").Updates(&server)
+	result := a.DB.Model(&server).Select("Environment", "Note", "Name", "IP", "Port", "Username", "EncryptedPassword").Updates(&server)
 	if result.Error != nil || result.RowsAffected != 1 {
 		if retry {
 			a.SSH.Drop(id)
@@ -208,6 +219,9 @@ func (a *API) loginServer(c *gin.Context, server model.Server, password string) 
 }
 
 func (a *API) connectedServer(c *gin.Context, server model.Server) {
+	now := time.Now()
+	server.LastConnected = &now
+	a.DB.Model(&server).UpdateColumn("last_connected", now)
 	blocks, syncErr := a.scanAndSyncNginx(server.ID)
 	response := gin.H{"server": server.View(), "connected": true, "syncedServices": len(blocks)}
 	if syncErr != nil {
@@ -236,4 +250,40 @@ func (a *API) server(c *gin.Context, id uint) (model.Server, bool) {
 		return server, false
 	}
 	return server, true
+}
+
+func (a *API) testServer(c *gin.Context) {
+	var input struct {
+		serverInput
+		ID uint `json:"id"`
+	}
+	if c.ShouldBindJSON(&input) != nil {
+		fail(c, 400, "invalid server")
+		return
+	}
+	host, err := normalizeServerAddress(input.IP)
+	if err != nil {
+		fail(c, 400, "服务器地址无效")
+		return
+	}
+	password := input.Password
+	if password == "" {
+		var saved model.Server
+		if input.ID == 0 || a.DB.First(&saved, input.ID).Error != nil || saved.IP != host || saved.Port != input.Port || saved.Username != strings.TrimSpace(input.Username) {
+			fail(c, 400, "请重新输入登录密码")
+			return
+		}
+		password, err = a.Cipher.Decrypt(saved.EncryptedPassword)
+		if err != nil {
+			fail(c, 400, "请重新输入登录密码")
+			return
+		}
+	}
+	probe := sshmanager.New()
+	defer probe.Close()
+	if err := probe.Connect(1, net.JoinHostPort(host, strconv.Itoa(input.Port)), strings.TrimSpace(input.Username), password); err != nil {
+		fail(c, 502, err.Error())
+		return
+	}
+	c.Status(204)
 }

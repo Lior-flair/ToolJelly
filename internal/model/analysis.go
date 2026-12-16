@@ -2,7 +2,19 @@ package model
 
 import "time"
 
+type Workspace struct {
+	ID        uint `json:"-"`
+	ProjectID uint `json:"projectId"`
+	Collapsed bool `json:"collapsed"`
+}
+
 type AnalysisProject struct {
+	LastUsed          *time.Time `json:"lastUsed"`
+	Root              string     `gorm:"uniqueIndex:idx_project_root,where:root <> '',collate:nocase" json:"root"`
+	Kind              string     `json:"kind"`
+	Frontend          string     `json:"frontend"`
+	Description       string     `json:"description"`
+	Valid             bool       `gorm:"-" json:"valid"`
 	MenuSource        string     `gorm:"type:text" json:"-"`
 	MenuJSON          string     `gorm:"type:text" json:"-"`
 	ID                uint       `gorm:"primaryKey" json:"id"`

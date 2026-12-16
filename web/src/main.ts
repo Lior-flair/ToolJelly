@@ -27,6 +27,7 @@ import './style.css'
 import App from './App.vue'
 import './workspace.css'
 import './glass.css'
+import './resources.css'
 
 const app = createApp(App)
 

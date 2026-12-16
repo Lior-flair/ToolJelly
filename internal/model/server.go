@@ -3,24 +3,31 @@ package model
 import "time"
 
 type Server struct {
-	ID                uint      `gorm:"primaryKey" json:"id"`
-	Name              string    `json:"name"`
-	IP                string    `gorm:"not null;index:idx_server_endpoint,unique" json:"ip"`
-	Port              int       `gorm:"not null;index:idx_server_endpoint,unique" json:"port"`
-	Username          string    `gorm:"not null" json:"username"`
-	EncryptedPassword string    `gorm:"not null" json:"-"`
-	CreatedAt         time.Time `json:"createdAt"`
-	UpdatedAt         time.Time `json:"updatedAt"`
+	Environment       string     `json:"environment"`
+	Note              string     `json:"note"`
+	LastConnected     *time.Time `json:"lastConnected"`
+	ID                uint       `gorm:"primaryKey" json:"id"`
+	Name              string     `json:"name"`
+	IP                string     `gorm:"not null;index:idx_server_endpoint,unique" json:"ip"`
+	Port              int        `gorm:"not null;index:idx_server_endpoint,unique" json:"port"`
+	Username          string     `gorm:"not null" json:"username"`
+	EncryptedPassword string     `gorm:"not null" json:"-"`
+	CreatedAt         time.Time  `json:"createdAt"`
+	UpdatedAt         time.Time  `json:"updatedAt"`
 }
 
 type ServerView struct {
-	ID        uint      `json:"id"`
-	Name      string    `json:"name"`
-	IP        string    `json:"ip"`
-	Port      int       `json:"port"`
-	Username  string    `json:"username"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	Connected     bool       `json:"connected"`
+	Environment   string     `json:"environment"`
+	Note          string     `json:"note"`
+	LastConnected *time.Time `json:"lastConnected"`
+	ID            uint       `json:"id"`
+	Name          string     `json:"name"`
+	IP            string     `json:"ip"`
+	Port          int        `json:"port"`
+	Username      string     `json:"username"`
+	CreatedAt     time.Time  `json:"createdAt"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
 }
 
 type NginxService struct {
@@ -37,5 +44,5 @@ type NginxService struct {
 }
 
 func (s Server) View() ServerView {
-	return ServerView{ID: s.ID, Name: s.Name, IP: s.IP, Port: s.Port, Username: s.Username, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
+	return ServerView{Environment: s.Environment, Note: s.Note, LastConnected: s.LastConnected, ID: s.ID, Name: s.Name, IP: s.IP, Port: s.Port, Username: s.Username, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
 }

@@ -1,4 +1,8 @@
 export interface Server {
+  connected?: boolean
+  environment: string
+  note: string
+  lastConnected?: string
   id: number
   name: string
   ip: string

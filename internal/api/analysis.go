@@ -20,6 +20,7 @@ import (
 var analysisKeyRE = regexp.MustCompile(`^[a-z][a-z0-9-]{1,63}$`)
 
 type analysisProjectInput struct {
+	projectSettings
 	Name  string `json:"name"`
 	Key   string `json:"key"`
 	Stack string `json:"stack"`
@@ -31,6 +32,9 @@ func (a *API) listAnalysisProjects(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, err.Error())
 		return
 	}
+	for i, p := range projects {
+		_, projects[i].Valid = projectDir(p.Root, p.Frontend)
+	}
 	c.JSON(http.StatusOK, projects)
 }
 
@@ -40,10 +44,13 @@ func (a *API) createAnalysisProject(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "name and a 2-64 character lowercase project key are required")
 		return
 	}
-	if input.Stack == "" {
+	if !a.validateSettings(c, input, "") {
+		return
+	}
+	if input.Stack == "" && input.Kind == "" {
 		input.Stack = "vue"
 	}
-	project := model.AnalysisProject{Name: strings.TrimSpace(input.Name), Key: input.Key, Stack: input.Stack, ScanConfigJSON: "{}", AllowedHostsJSON: "[]"}
+	project := model.AnalysisProject{Root: input.Root, Frontend: input.Frontend, Kind: input.Kind, Description: input.Description, Name: strings.TrimSpace(input.Name), Key: input.Key, Stack: input.Stack, ScanConfigJSON: "{}", AllowedHostsJSON: "[]"}
 	if err := a.DB.Create(&project).Error; err != nil {
 		fail(c, http.StatusConflict, "project key already exists")
 		return
@@ -61,7 +68,22 @@ func (a *API) updateAnalysisProject(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid project")
 		return
 	}
-	result := a.DB.Model(&model.AnalysisProject{}).Where("id = ?", id).Updates(map[string]any{"name": strings.TrimSpace(input.Name), "key": input.Key, "stack": input.Stack})
+	changes := map[string]any{"name": strings.TrimSpace(input.Name), "key": input.Key, "stack": input.Stack}
+	if input.Kind != "" || input.Root != "" {
+		var old model.AnalysisProject
+		if a.DB.First(&old, id).Error != nil {
+			fail(c, 404, "project not found")
+			return
+		}
+		if !a.validateSettings(c, input, old.Root) {
+			return
+		}
+		changes["kind"] = input.Kind
+		changes["root"] = input.Root
+		changes["frontend"] = input.Frontend
+		changes["description"] = input.Description
+	}
+	result := a.DB.Model(&model.AnalysisProject{}).Where("id = ?", id).Updates(changes)
 	if result.Error != nil {
 		fail(c, http.StatusConflict, result.Error.Error())
 		return
@@ -96,6 +118,18 @@ func (a *API) deleteAnalysisProject(c *gin.Context) {
 		}
 		if err := tx.Where("project_id = ?", id).Delete(&model.RouteParseTemplate{}).Error; err != nil {
 			return err
+		}
+		for _, record := range []any{&model.PageRouteMapping{}, &model.AnalysisPageRouteLink{}, &model.AnalysisDependency{}, &model.AnalysisCondition{}, &model.AnalysisLocalRoute{}, &model.AnalysisUsage{}, &model.AnalysisEndpoint{}, &model.AnalysisCodeUnit{}, &model.AnalysisScan{}} {
+			if tx.Migrator().HasTable(record) {
+				if err := tx.Where("project_id = ?", id).Delete(record).Error; err != nil {
+					return err
+				}
+			}
+		}
+		if tx.Migrator().HasTable(&model.Workspace{}) {
+			if err := tx.Model(&model.Workspace{}).Where("project_id = ?", id).Update("project_id", 0).Error; err != nil {
+				return err
+			}
 		}
 		return tx.Delete(&model.AnalysisProject{}, id).Error
 	})

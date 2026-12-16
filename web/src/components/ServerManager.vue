@@ -4,29 +4,30 @@ import { t } from '../i18n'
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { message, Modal } from 'ant-design-vue'
 import {
-  CheckCircleFilled,
-  DeleteOutlined, EditOutlined, ArrowLeftOutlined,
+  CloudServerOutlined, ReloadOutlined,
   PlusOutlined,
   SafetyCertificateOutlined,
 } from '@ant-design/icons-vue'
 import axios from 'axios'
 import { api, messageOf } from '../api'
+import { dateLabel, environments } from '../resources'
 import type { Server } from '../types'
 
-const props = defineProps<{ open: boolean; servers: Server[]; connectedId?: number }>()
+const props = defineProps<{ visible: boolean; open: boolean; servers: Server[]; connectedId?: number }>()
 const emit = defineEmits<{
   'update:open': [value: boolean]
   connected: [server: Server]
   updated: [id: number, server?: Server]
+  disconnect: []
   'servers-changed': []
 }>()
 
-const blank = () => ({ name: '', ip: '', port: 22, username: 'root', password: '' })
+const blank = () => ({ environment:'other', note:'', name: '', ip: '', port: 22, username: 'root', password: '' })
 const form = reactive(blank())
 const editing = ref<Server>()
 const authError = ref('')
 const passwordField = ref<{ focus: () => void }>()
-const showAdd = ref(false)
+
 const saving = ref(false)
 const connectingId = ref<number>()
 const validAddress = computed(() => isValidServerAddress(form.ip))
@@ -55,16 +56,17 @@ function isValidServerAddress(value: string) {
 function resetForm() {
   editing.value = undefined
   authError.value = ''
-  showAdd.value = false
+
   Object.assign(form, blank())
 }
-watch(() => props.open, resetForm)
+watch(() => props.open, open=>{if(!open) resetForm()})
 
 function edit(server: Server, reason = '') {
+  emit('update:open',true)
   editing.value = server
   authError.value = reason
   const { name, ip, port, username } = server
-  Object.assign(form, { name, ip, port, username, password: '' })
+  Object.assign(form, { environment:server.environment||'other', note:server.note,name, ip, port, username, password: '' })
   if (reason) nextTick(() => passwordField.value?.focus())
 }
 
@@ -84,7 +86,7 @@ function connected(server: Server, data: { syncError?: string; syncedServices?: 
   else message.success(t('连接成功，发现网站数：{0}', data.syncedServices || 0))
 }
 
-async function saveServer() {
+async function saveServer(andConnect=true) {
   if (!canSave.value || working.value) return
   const server = editing.value
   const retry = !!authError.value
@@ -92,18 +94,18 @@ async function saveServer() {
   try {
     if (server) {
       const { data } = await api.put('/servers/' + server.id, form, { params: retry ? { connect: true } : undefined })
-      emit('servers-changed')
+      if (!retry) emit('servers-changed')
       if (retry) connected(data.server, data)
       else {
         emit('updated', server.id, data.disconnected ? undefined : data.server)
         message.success(data.disconnected && props.connectedId === server.id ? t('修改已保存，请重新连接') : t('服务器信息已保存'))
       }
-      resetForm()
+      emit('update:open',false)
     } else {
       const { data } = await api.post('/servers', form)
-      emit('servers-changed')
-      resetForm()
-      await connect(data)
+      emit('update:open',false)
+      if(andConnect) await connect(data)
+      if(!andConnect || failed.value) emit('servers-changed')
     }
   } catch (error) {
     showFailure(error, server ? { ...server, username: form.username } : undefined)
@@ -114,11 +116,13 @@ async function saveServer() {
 
 async function connect(server: Server) {
   if (connectingId.value != null) return
+  failed.value=undefined
   connectingId.value = server.id
   try {
     const { data } = await api.post('/servers/' + server.id + '/connect')
     connected(data.server ?? server, data)
   } catch (error) {
+    failed.value=server.id
     showFailure(error, server)
   } finally {
     connectingId.value = undefined
@@ -133,16 +137,70 @@ function remove(server: Server) {
     okType: 'danger',
     cancelText: t('取消'),
     async onOk() {
-      await api.delete(`/servers/${server.id}`)
+      try { await api.delete(`/servers/${server.id}`) }
+      catch(e){message.error(messageOf(e));return}
       emit('servers-changed')
       emit('updated', server.id)
       message.success(t('连接信息已删除'))
     },
   })
 }
+const query = ref('')
+const environment = ref('')
+const status = ref('')
+const failed = ref<number>()
+const rows = computed(() => props.servers.filter(s =>
+  (!environment.value || (s.environment || 'other') === environment.value) &&
+  (!status.value || (status.value === 'online') === (props.connectedId === s.id)) &&
+  [s.name,s.ip,s.username,s.note].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())))
+
+function add(source?:Server) {
+  resetForm()
+  if (source) Object.assign(form,{...blank(),ip:source.ip,port:source.port,username:source.username,name:source.name,environment:source.environment,note:source.note})
+  emit('update:open',true)
+}
+async function test() {
+  saving.value = true
+  try {
+    await api.post('/servers/test',{...form,id:editing.value?.id})
+    message.success(t('测试连接成功'))
+  } catch(e) { message.error(messageOf(e)) }
+  finally { saving.value=false }
+}
+defineExpose({connect,add,working,connectingId})
 </script>
 
 <template>
+  <section v-if="visible" class="resources">
+    <div class="res-title"><h1>{{ t('服务器管理') }}</h1><small>{{ rows.length }} / {{ servers.length }}</small>
+      <a-button type="primary" :disabled="working" @click="add()"><PlusOutlined/>{{ t('新增服务器') }}</a-button>
+    </div>
+    <div class="res-tools">
+      <a-select v-model:value="environment" :options="[{value:'',label:t('全部环境')},...Object.entries(environments).map(([value,label])=>({value,label}))]"/>
+      <a-select v-model:value="status" :options="[{value:'',label:t('全部状态')},{value:'online',label:t('已连接')},{value:'offline',label:t('未连接')}]"/>
+      <a-input v-model:value="query" allow-clear :placeholder="t('搜索名称或地址')"/>
+      <a-button shape="circle" :title="t('刷新')" @click="emit('servers-changed')"><ReloadOutlined/></a-button>
+    </div>
+    <div class="res-scroll">
+      <table><thead><tr><th>{{ t('服务器名称') }}</th><th>{{ t('环境') }}</th><th>{{ t('状态') }}</th><th>{{ t('最近连接') }}</th><th>{{ t('操作') }}</th></tr></thead>
+        <tbody><tr v-for="s in rows" :key="s.id">
+          <td><div class="res-name"><span class="res-icon backend"><CloudServerOutlined/></span><div><strong :title="s.note">{{ s.name || s.ip }}</strong><small>{{ s.username }}@{{ s.ip }}:{{ s.port }}</small></div></div></td>
+          <td :class="{invalid:s.environment==='production'}">{{ environments[s.environment] || '—' }}</td>
+          <td><em v-if="connectingId===s.id">{{ t('连接中…') }}</em><em v-else-if="connectedId===s.id">● {{ t('已连接') }}</em><span v-else>{{ failed===s.id?t('连接失败'):t('未连接') }}</span></td>
+          <td>{{ dateLabel(s.lastConnected) }}</td>
+          <td><button :disabled="working" @click="connectedId===s.id?emit('disconnect'):connect(s)">{{ connectedId===s.id?t('断开'):t('连接') }}</button>
+            <a-popover trigger="click" placement="bottomRight"><button :disabled="working" :aria-label="t('操作')">•••</button>
+              <template #content><div class="pick-menu compact">
+                <button @click="edit(s)">{{ t('查看与编辑') }}</button>
+                <button v-if="connectedId===s.id" @click="connect(s)">{{ t('重新连接') }}</button>
+                <button @click="add(s)">{{ t('复制配置') }}</button>
+                <button class="invalid" @click="remove(s)">{{ t('删除') }}</button>
+              </div></template>
+            </a-popover></td>
+        </tr></tbody>
+      </table><a-empty v-if="!rows.length" :description="t('暂无匹配记录')"/>
+    </div>
+  </section>
   <a-drawer
     :open="open"
     :title="authError ? t('重新登录') : editing ? t('编辑服务器') : t('服务器管理')"
@@ -157,28 +215,9 @@ function remove(server: Server) {
       <p><strong>{{ t('凭据仅保存在本机') }}</strong><span>{{ t('密码会加密保存，不会在界面中再次显示。') }}</span></p>
     </div>
 
-    <template v-if="!editing && !showAdd && servers.length">
-    <p class="connection-guide">{{ t('选择服务器连接，或编辑地址、账号和密码。') }}</p>
-    <div class="saved-servers">
-      <div class="section-heading"><span>{{ t('已保存的服务器') }}</span><a-button type="link" :disabled="working" @click="showAdd = true"><PlusOutlined />{{ t('添加') }}</a-button></div>
-      <article v-for="server in servers" :key="server.id" class="server-item" :class="{ connected: connectedId === server.id }">
-        <div class="server-avatar">{{ (server.name || server.ip).slice(0, 1).toUpperCase() }}</div>
-        <div class="server-meta">
-          <strong>{{ server.name || t('未命名服务器') }} <CheckCircleFilled v-if="connectedId === server.id" /></strong>
-          <span>{{ server.username }}@{{ server.ip }}:{{ server.port }}</span>
-        </div>
-        <a-button v-if="connectedId !== server.id" type="primary" ghost :disabled="working" :loading="connectingId === server.id" @click="connect(server)">{{ t('连接') }}</a-button>
-        <span v-else class="connected-label">{{ t('已连接') }}</span>
-        <a-button type="text" :disabled="working" :aria-label="t('编辑服务器')" :title="t('编辑服务器')" @click="edit(server)"><EditOutlined /></a-button>
-        <a-button type="text" :disabled="working" danger :aria-label="t('删除服务器')" @click="remove(server)"><DeleteOutlined /></a-button>
-      </article>
-    </div>
-
-    </template>
-    <a-form v-else layout="vertical" class="server-form" :disabled="working" @submit.prevent="saveServer">
+    <a-form layout="vertical" class="server-form" :disabled="working" @submit.prevent="saveServer()">
       <div class="section-heading">
         <span>{{ editing ? editing.name || editing.ip : t('添加服务器') }}</span>
-        <a-button v-if="servers.length" type="link" @click="resetForm"><ArrowLeftOutlined />{{ t('返回列表') }}</a-button>
       </div>
       <a-alert v-if="authError" type="warning" show-icon :message="authError" :description="form.ip + ':' + form.port" />
       <a-form-item v-else :label="t('服务器地址')" :validate-status="form.ip && !validAddress ? 'error' : ''" :help="form.ip && !validAddress ? t('请输入有效的 IP、域名或 http(s) 链接') : ''" :extra="editing ? undefined : t('支持 192.168.1.10、server.example.com 或 https://server.example.com')">
@@ -188,11 +227,14 @@ function remove(server: Server) {
       <a-form-item :label="t('登录密码')" :extra="authError ? t('验证成功后会加密保存新的登录信息。') : requiresPassword ? t('新建或变更服务器地址、端口时需要输入密码。') : t('留空保留已保存的密码。')">
         <a-input-password ref="passwordField" v-model:value="form.password" autocomplete="current-password" :placeholder="requiresPassword ? t('请输入登录密码') : t('留空不修改密码')" />
       </a-form-item>
-      <details v-if="!authError" class="connection-options" :open="!!editing">
-        <summary>{{ t('端口和备注') }}</summary>
+      <div v-if="!authError">
+
         <a-form-item :label="t('连接端口')" :extra="t('默认端口为 22')"><a-input-number v-model:value="form.port" :min="1" :max="65535" /></a-form-item>
         <a-form-item :label="t('备注名称（可选）')"><a-input v-model:value="form.name" :placeholder="t('例如：公司网站服务器')" /></a-form-item>
-      </details>
+      <a-form-item :label="t('环境')"><a-select v-model:value="form.environment" :options="Object.entries(environments).map(([value,label])=>({value,label}))"/></a-form-item>
+        <a-form-item :label="t('备注')"><a-textarea v-model:value="form.note"/></a-form-item>
+        <div class="res-tools"><a-button :disabled="!canSave" @click="test">{{ t('测试连接') }}</a-button><a-button v-if="!editing" :disabled="!canSave" @click="saveServer(false)">{{ t('保存') }}</a-button></div>
+      </div>
       <a-button type="primary" html-type="submit" block size="large" :disabled="!canSave" :loading="saving">{{ authError ? t('验证并保存登录信息') : editing ? t('保存修改') : t('保存并连接') }}</a-button>
     </a-form>
   </a-drawer>

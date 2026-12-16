@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { message } from 'ant-design-vue'
-import { SearchOutlined, ReloadOutlined, PlusOutlined } from '@ant-design/icons-vue'
+import { SearchOutlined, ReloadOutlined } from '@ant-design/icons-vue'
 import { api, messageOf } from '../../api'
 import { t } from '../../i18n'
 import SourceScanPanel from './SourceScanPanel.vue'
@@ -9,7 +9,7 @@ import MenuImport from './MenuImport.vue'
 import type { MenuSource } from './menuSource'
 import { matchMenus, menuNames, type Menu, type MenuIndex, type Match } from './menus'
 
-type Project = { id: number; name: string }
+import type { Project } from '../../resources'
 type Row = {
   menu?: Match
   originalTitle?: string
@@ -20,10 +20,8 @@ type Row = {
 }
 type Lookup = Omit<MenuIndex,'rows'> & { scan: { completedAt: string; warningCount: number }; rows: Row[] }
 
-const projects = ref<Project[]>([])
-const project = ref<number>()
-const name = ref('')
-const creating = ref(false)
+const props=defineProps<{selected:Project}>()
+const project=computed(()=>props.selected.id)
 const scanning = ref(false)
 const loading = ref(true)
 const failed = ref(false)
@@ -33,8 +31,8 @@ const query = ref('')
 const detail = ref<Row>()
 const limit = ref(40)
 const filter = ref<{ key: 'page' | 'path'; row: Row }>()
-const locked = computed(() => scanning.value || creating.value || loading.value)
-const modal = ref(false)
+const locked = computed(() => scanning.value || loading.value)
+defineExpose({locked})
 const importing = ref(false)
 function applyMenus(menus: Menu[], source?: MenuSource) {
   if (lookup.value) lookup.value = {...lookup.value,menus,menuSource:source || lookup.value.menuSource}
@@ -55,7 +53,6 @@ const indexed = computed<Row[]>(() => {
     }))
   })
 })
-const options = computed(() => projects.value.map(p => ({ label: p.name, value: p.id })))
 
 async function load() {
   loading.value = true
@@ -65,33 +62,12 @@ async function load() {
   filter.value = detail.value = undefined
   refresh.value = false
   try {
-    if (!project.value) {
-      projects.value = (await api.get('/analysis/projects')).data || []
-      const last = Number(sessionStorage.getItem('analysis-project'))
-      project.value = projects.value.find(p => p.id === last)?.id ?? projects.value[0]?.id
-    }
-    if (project.value) {
-      sessionStorage.setItem('analysis-project', String(project.value))
-      const response = await api.get('/analysis/projects/' + project.value + '/lookup')
-      if (response.status === 200) lookup.value = response.data
-    }
+    const response = await api.get('/analysis/projects/' + project.value + '/lookup')
+    if (response.status === 200) lookup.value = response.data
   } catch (error) {
     failed.value = true
     message.error(messageOf(error))
   } finally { loading.value = false }
-}
-async function create() {
-  if (!name.value.trim() || locked.value) return
-  creating.value = true
-  try {
-    const { data } = await api.post('/analysis/projects', { name: name.value.trim(), key: 'web-' + Date.now() })
-    projects.value.unshift(data)
-    project.value = data.id
-    modal.value = false
-    name.value = ''
-    await load()
-  } catch (error) { message.error(messageOf(error)) }
-  finally { creating.value = false }
 }
 onMounted(load)
 
@@ -159,28 +135,21 @@ watch(rows, () => { limit.value = 40 })
 <template>
   <div class="lookup">
     <div class="toolbar">
-      <a-select v-if="projects.length" v-model:value="project" :options="options" :disabled="locked"
-        :aria-label="t('选择项目')" style="width:190px" @change="load" />
+      <strong :title="selected.root">{{ selected.name }}</strong>
       <a-input v-if="lookup" v-model:value="query" allow-clear size="large" class="search"
         :placeholder="t('搜索接口地址、页面、路由或按钮名称')" @change="filter = undefined">
         <template #prefix><SearchOutlined /></template>
       </a-input>
-      <a-button v-if="projects.length" :disabled="locked" @click="modal = true"><PlusOutlined />{{ t('新建项目') }}</a-button>
       <a-button v-if="lookup" :disabled="locked" @click="importing = true">{{ t('导入菜单') }}</a-button>
       <a-button v-if="lookup" :disabled="locked" @click="refresh = !refresh"><ReloadOutlined />{{ t('刷新索引') }}</a-button>
     </div>
     <a-skeleton v-if="loading" active />
     <a-button v-else-if="failed" @click="load">{{ t('重试') }}</a-button>
-    <div v-else-if="!project" class="intro">
-      <h3>{{ t('新建项目') }}</h3>
-      <a-input v-model:value="name" :placeholder="t('项目名称')" :maxlength="80" @press-enter="create" />
-      <a-button type="primary" :loading="creating" :disabled="!name.trim()" @click="create">{{ t('下一步') }}</a-button>
-    </div>
     <div v-else-if="!lookup || refresh" class="setup">
       <div><strong>{{ lookup ? t('重新选择该项目的源码') : t('扫描源码，建立查询索引') }}</strong>
         <small>{{ t('目录只读，不上传、不复制源码，不执行项目脚本。ZIP 最大 500 MB。') }}</small>
       </div>
-      <SourceScanPanel :key="project" :project-id="project" @busy="scanning = $event" @completed="load" />
+      <SourceScanPanel :saved="!!selected.root" :key="project" :project-id="project" @busy="scanning = $event" @completed="load" />
     </div>
     <template v-if="lookup && !scanning">
       <div class="summary">
@@ -215,9 +184,6 @@ watch(rows, () => { limit.value = 40 })
       </template>
     </template>
     <MenuImport v-if="importing && lookup && project" :index="lookup" :project="project" @close="importing = false" @applied="applyMenus" />
-    <a-modal v-model:open="modal" :title="t('新建项目')" :confirm-loading="creating" :ok-button-props="{ disabled: !name.trim() }" @ok="create">
-      <a-input v-model:value="name" :placeholder="t('项目名称')" :maxlength="80" @press-enter="create" />
-    </a-modal>
     <a-drawer :open="!!detail" :title="t('调用详情')" width="min(460px, 95vw)" @close="detail = undefined">
       <div v-if="detail" class="detail">
         <h3>{{ detail.title || t('未关联页面') }}</h3>

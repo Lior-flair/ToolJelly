@@ -1,0 +1,90 @@
+:root {
+  --sky: radial-gradient(ellipse at 24% 42%,#8cbbff 0,transparent 50%),
+    radial-gradient(ellipse at 62% 8%,#baf9ff 0,transparent 38%),
+    linear-gradient(130deg,#c6e6ff,#e3e5ff 50%,#a6bff8);
+  --panel:#ffffffad;
+}
+:root[data-theme=dark] {
+  --sky: radial-gradient(ellipse at 68% -20%,#1a919e,transparent 51%),
+    radial-gradient(ellipse at 0 70%,#383d9e,transparent 44%),
+    linear-gradient(140deg,#101427,#273d60 50%,#0e142a);
+  --panel:#10192ac9;
+}
+.rail-top {display:none}
+@media(min-width:1001px) {
+  .app-shell {--gutter:12px;padding:18px 24px;gap:6px;grid-template-columns:174px minmax(0,1fr)}
+  .app-shell.collapsed {grid-template-columns:68px minmax(0,1fr)}
+  .app-shell .rail {padding:12px 10px;overflow-x:hidden;background:var(--surface);backdrop-filter:blur(28px) saturate(145%)}
+  .rail-top {display:flex;align-items:center;justify-content:space-between;min-height:44px}
+  .rail .wordmark {padding:2px 4px;gap:6px;font-size:16px;min-width:0;overflow:hidden}
+  .rail .rail-toggle {flex:none;display:grid;place-items:center;color:var(--text);background:var(--surface-soft);border:1px solid var(--rim);width:36px;height:36px;border-radius:14px;font-size:18px}
+  .rail .rail-toggle:hover {background:var(--shelf)}
+  .rail nav section {margin:14px 0}
+  .rail nav small {margin:0 11px 5px;white-space:nowrap}
+  .rail nav button {gap:9px;padding:8px 13px;overflow:hidden;min-height:42px}
+  .rail .nav-label {min-width:100px;white-space:normal;line-height:1.3;font-size:14px}
+  .rail footer {padding:12px 4px}
+  .collapsed .rail-top {justify-content:center}
+  .collapsed :is(.wordmark,.rail footer) {display:none}
+  .collapsed .rail nav small,.collapsed .nav-label {opacity:0}
+  .collapsed .nav-label {pointer-events:none}
+  .collapsed .rail nav button {justify-content:flex-start}
+  .collapsed .rail nav .anticon {flex:0 0 18px}
+  .rail nav .anticon {flex:none;font-size:18px}
+  @media(prefers-reduced-motion:no-preference) {
+    .app-shell {transition:grid-template-columns .32s cubic-bezier(.22,.8,.25,1)}
+    .rail nav small,.nav-label {transition:opacity .17s .1s}
+    .collapsed .rail nav small,.collapsed .nav-label {transition:opacity .08s}
+  }
+}
+.command-bar {flex-wrap:wrap}
+.command-bar .bar-actions {flex-wrap:wrap;margin-left:auto}
+.command-bar .server-switch {border-radius:99px;min-height:42px;padding:8px 15px;color:var(--text);gap:9px}
+.command-bar .server-switch .anticon {padding:0;margin:0;border:0;color:inherit}
+.command-bar .server-switch .anticon-down {font-size:12px}
+.pick-name {max-width:clamp(95px,14vw,220px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pick-menu {width:min(310px,75vw);color:var(--text)}
+.pick-menu.compact {width:auto;min-width:112px}
+.pick-scroll {max-height:45vh;overflow:auto;border-bottom:1px solid var(--line);margin:8px 0}
+.pick-menu button,.resources button:not(.ant-btn) {cursor:pointer;color:inherit;border:0;background:none;border-radius:14px;padding:9px 12px}
+.pick-menu button {width:100%;display:flex;text-align:left;justify-content:space-between;align-items:center;gap:8px;overflow-wrap:anywhere}
+.pick-menu button:hover,.res-tabs button:hover {background:var(--selected)}
+.pick-menu small,.resources small {display:block;font-size:12px;color:var(--quiet)}
+.pick-scroll>small {padding:8px 12px}
+#main-content>section.resources,.resource-pop .ant-popover-inner {
+  background:var(--panel);border:1px solid var(--rim);backdrop-filter:blur(32px) saturate(145%);
+  border-radius:28px;box-shadow:var(--shadow);color:var(--text)
+}
+#main-content>section.resources {padding:clamp(18px,2.4vw,38px);min-height:100%}
+.res-title,.res-tools,.res-tabs,.res-name {display:flex;align-items:center;gap:12px}
+.res-title,.res-tools {flex-wrap:wrap}
+.res-title .ant-btn {margin-left:auto}
+.resources .ant-btn-primary {border-radius:24px;background:#182844;color:white;border:0;height:42px;padding-inline:20px}
+[data-theme=dark] .resources .ant-btn-primary {background:#246fd8}
+.res-tools {margin:16px 0;gap:9px}
+.resources .res-tools {margin:24px 0 16px}
+.resources .res-tools .ant-input-affix-wrapper {margin-left:auto;max-width:225px;border-radius:22px}
+.resources .res-tools .ant-select-selector {border-radius:22px;min-width:110px}
+.res-tabs {gap:2px;background:var(--line);border-radius:24px;padding:4px;flex-wrap:wrap}
+.resources .res-tabs button:not(.ant-btn) {border-radius:24px;padding:7px 16px}
+.resources .res-tabs .chosen:not(.ant-btn) {background:var(--shelf);box-shadow:var(--shadow);color:var(--accent)}
+.res-scroll {overflow:auto}
+.resources table {width:100%;border-collapse:collapse;text-align:left;white-space:nowrap}
+.resources td,.resources th {height:76px;padding:0 12px;border-bottom:1px solid var(--line);font-size:14px}
+.resources th {font-size:13px;color:var(--quiet);height:44px;font-weight:500}
+.resources tr:last-child td {border:0}
+.resources tbody tr:hover {background:var(--surface-soft)}
+.resources :is(td,th):last-child {text-align:right}
+.resources td button:not(.ant-btn) {padding:8px;color:var(--accent)}
+.resources td button:hover {background:var(--selected)}
+.resources em {font-size:12px;font-style:normal;color:var(--success)}
+.res-name small,.res-name strong {max-width:clamp(160px,21vw,340px);overflow:hidden;text-overflow:ellipsis}
+.res-name strong {display:inline-block;vertical-align:middle;font-size:15px}
+.res-name small {margin-top:4px}
+.res-icon {display:grid;place-items:center;width:40px;height:40px;border-radius:13px;background:linear-gradient(140deg,#9267f5,#563bb5);color:white;font-size:21px;box-shadow:inset 0 2px 3px #fff6,0 4px 10px #1232}
+.res-icon.frontend {background:linear-gradient(140deg,#639aff,#214ecb)}
+.res-icon.backend {background:linear-gradient(140deg,#1dc7ab,#06766b)}
+.resources .invalid,.pick-menu .invalid,.resources td button.invalid {color:var(--danger)}
+.res-tools>.ant-input {flex:1;min-width:100px}
+@media(max-width:760px){.resources .res-tools .ant-input-affix-wrapper{margin:0}.command-bar .bar-actions{margin:0}.command-bar{padding-inline:4px}}
+@media(prefers-reduced-transparency:reduce){:root,:root[data-theme=dark]{--panel:var(--surface-strong);--sky:none}}
