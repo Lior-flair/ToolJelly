@@ -1,0 +1,65 @@
+/* Leave the draggable native title bar unobstructed. */
+html.native-frame body .ant-message {top:calc(var(--frame-height) + 16px)!important}
+html.native-frame .ant-modal-wrap {top:var(--frame-height)}
+#main-content :is(.res-title,.workspace-heading,.media-heading,.overview) h1,
+#main-content .overview>h1 {
+  position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap
+}
+@media(min-width:1001px) {
+  .app-shell.collapsed .rail {padding:9px 5px;border-radius:19px}
+  .app-shell.collapsed .rail nav small {display:none}
+  .app-shell.collapsed .rail nav section {margin:5px 0;padding-bottom:4px;border-bottom:1px solid var(--line)}
+  .app-shell.collapsed .rail nav button {
+    flex-direction:column;align-items:center;justify-content:center;gap:5px;
+    margin:2px auto;padding:7px 1px;border-radius:13px;min-height:52px
+  }
+  .app-shell.collapsed .rail .nav-label {
+    opacity:1;min-width:0;width:100%;font-size:10px;text-align:center;line-height:1.2;
+    white-space:normal;overflow-wrap:anywhere;letter-spacing:-.2px
+  }
+  .app-shell.collapsed .rail-top {min-height:36px}
+}
+.jelly-dialog .ant-modal-content,.jelly-drawer .ant-drawer-content {
+  border-radius:24px!important;background:var(--shelf)!important;
+  border:1px solid var(--rim);backdrop-filter:blur(36px) saturate(140%);box-shadow:var(--shadow),0 24px 65px #07183126
+}
+.jelly-drawer .ant-drawer-content-wrapper {
+  top:calc(var(--frame-height) + 14px)!important;bottom:14px!important;right:14px!important;
+  max-width:calc(100vw - 28px);box-shadow:none!important
+}
+.jelly-drawer .ant-drawer-header,.jelly-dialog .ant-modal-header {background:transparent!important}
+.jelly-drawer .ant-drawer-body {padding:20px 24px}
+.jelly-dialog .ant-modal-footer {border-top:1px solid var(--line);padding-top:16px}
+:is(.jelly-dialog,.jelly-drawer) .ant-form-item {margin-bottom:15px}
+:is(.jelly-dialog,.jelly-drawer) .ant-form-item-label>label {font-weight:500;color:var(--muted)}
+:is(.jelly-dialog,.jelly-drawer,.developer-page,.media-page,.localization-workspace) .ant-btn {border-radius:20px}
+#main-content :is(.media-panel,.developer-split,.localization-workspace .tool-panel,.dev-welcome,.dev-command) {
+  background:var(--panel);border:1px solid var(--rim);border-radius:22px;backdrop-filter:blur(24px);box-shadow:var(--shadow)
+}
+#main-content :is(.workspace-heading,.media-heading) {margin:0 0 16px}
+#main-content .developer-top-actions {display:none}
+#main-content .dev-command {padding:12px 16px;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+#main-content .developer-list {background:var(--surface-soft);border-color:var(--line)}
+#main-content .developer-list>button {border-radius:14px;padding:12px}
+#main-content .developer-list>button.active {background:var(--shelf);box-shadow:var(--shadow);color:var(--accent)}
+#main-content .localization-workspace .ant-tabs-nav::before {border:0}
+#main-content .localization-workspace .ant-tabs-nav-list,.dev-segments {
+  padding:4px;gap:4px;border-radius:24px;background:var(--surface);border:1px solid var(--rim)
+}
+#main-content .localization-workspace .ant-tabs-tab,.dev-segments button {padding:8px 18px;margin:0;border-radius:22px}
+#main-content .localization-workspace .ant-tabs-tab-active,.dev-segments button[aria-pressed=true] {background:var(--shelf);box-shadow:var(--shadow)}
+#main-content .localization-workspace .ant-tabs-ink-bar {display:none}
+#main-content .localization-workspace .ant-tabs-nav {margin-bottom:16px}
+#main-content .media-page .media-layout,.media-page .media-left {gap:16px}
+#main-content .media-page .media-panel {padding:clamp(16px,2vw,24px)}
+#main-content .media-dropzone {border-radius:18px;background:var(--surface-soft);border-color:var(--border-strong)}
+#main-content .media-dropzone:hover {background:var(--selected);border-color:var(--accent)}
+#main-content .media-page .media-record {border-radius:14px}
+#main-content .media-page .media-result textarea {background:var(--inset);border-radius:16px}
+#main-content .media-page .media-privacy {color:var(--success);background:var(--surface);padding:8px 14px;border-radius:20px}
+
+.jelly-dialog .ant-modal > [tabindex="0"]:focus-visible,.jelly-dialog .ant-modal [tabindex="-1"]:focus-visible,.jelly-dialog .ant-modal:focus-visible,
+#main-content #publish-heading:focus-visible {outline:none!important}
+.jelly-dialog .ant-modal-body {scrollbar-width:thin;scrollbar-color:var(--border-strong) transparent}
+.jelly-drawer .ant-drawer-footer {background:var(--surface-soft);border-color:var(--line)}
+.jelly-drawer .drawer-intro {color:var(--muted);background:var(--surface-soft);border-radius:16px;padding:14px}

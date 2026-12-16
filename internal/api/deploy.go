@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"zero-devops-shell/internal/model"
 	"zero-devops-shell/internal/nginx"
 
 	"github.com/gin-gonic/gin"
@@ -301,6 +302,15 @@ func (a *API) publishDeployment(c *gin.Context, release *projectRelease) {
 		fail(c, http.StatusBadRequest, "at least one artifact is required")
 		return
 	}
+	record := model.Release{ServerID: id, Root: root, Port: port, Kind: mode}
+	if release != nil {
+		record.ProjectID = release.project.ID
+		record.Environment = release.binding.Environment
+	}
+	if !a.beginRelease(c, &record) {
+		return
+	}
+	defer a.finishRelease(c, &record)
 	workspace := fmt.Sprintf("/tmp/zero-devops-%d-%d", id, time.Now().UnixNano())
 	c.Header("Content-Type", "application/x-ndjson; charset=utf-8")
 	c.Header("Cache-Control", "no-cache")
@@ -428,13 +438,12 @@ func (a *API) publishDeployment(c *gin.Context, release *projectRelease) {
 	emit("remote_upload", "done", fmt.Sprintf("Transferred %d files", transferred))
 
 	emit("publish", "running", "Publishing final artifacts to the Nginx root")
-	publish := `set -eu
-find ` + shellQuote(root) + ` -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
-cp -a ` + shellQuote(workspace) + `/. ` + shellQuote(root) + `/`
-	if mode == "create" {
-		publish = "cp -a " + shellQuote(workspace) + "/. " + shellQuote(root) + "/"
-	}
-	if output, err := a.SSH.Run(id, publish); err != nil {
+	if mode == "replace" {
+		if err := a.replaceTarget(c.Request.Context(), &record, workspace); err != nil {
+			failStream("publish", err)
+			return
+		}
+	} else if output, err := a.SSH.Run(id, "cp -a "+shellQuote(workspace)+"/. "+shellQuote(root)+"/"); err != nil {
 		failStream("publish", fmt.Errorf("final artifact publication failed: %v: %s", err, output))
 		return
 	}
@@ -464,6 +473,7 @@ cp -a ` + shellQuote(workspace) + `/. ` + shellQuote(root) + `/`
 			return
 		}
 	}
+	record.Status = "success"
 	emit("complete", "done", "Deployment completed")
 }
 

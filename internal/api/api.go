@@ -13,6 +13,7 @@ import (
 	"time"
 
 	appcrypto "zero-devops-shell/internal/crypto"
+	"zero-devops-shell/internal/model"
 	"zero-devops-shell/internal/sshmanager"
 
 	"github.com/gin-gonic/gin"
@@ -20,6 +21,7 @@ import (
 )
 
 type API struct {
+	releaseMu        sync.Mutex
 	pickMu           sync.Mutex
 	pickedRoot       string
 	DataDir          string
@@ -57,6 +59,14 @@ func (a *API) Router() *gin.Engine {
 	r.Use(gin.Recovery(), gin.LoggerWithConfig(gin.LoggerConfig{SkipPaths: []string{"/api/health"}}))
 	r.GET("/api/health", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"ok": true}) })
 	api := r.Group("/api")
+	if a.DB != nil && a.DB.Migrator().HasTable(&model.Activity{}) {
+		api.Use(a.audit)
+	}
+	api.GET("/releases", localTool, a.history)
+	api.POST("/releases/:id/rollback", localTool, a.exclusiveRelease, a.rollback)
+	api.POST("/servers/:id/service-release", localTool, a.exclusiveRelease, a.publishService)
+	api.GET("/activity", localTool, a.activity)
+	api.POST("/activity", localTool, a.activity)
 	api.POST("/system/open-url", a.openExternalURL)
 	api.POST("/localization/export", a.exportLocalization)
 	api.POST("/localization/import", a.importLocalization)
@@ -73,10 +83,10 @@ func (a *API) Router() *gin.Engine {
 	api.POST("/servers", a.createServer)
 	api.POST("/servers/test", localTool, a.testServer)
 	api.POST("/servers/import", a.importServers)
-	api.PUT("/servers/:id", a.updateServer)
-	api.DELETE("/servers/:id", a.deleteServer)
-	api.POST("/servers/:id/connect", a.connectServer)
-	api.DELETE("/servers/:id/connect", a.disconnectServer)
+	api.PUT("/servers/:id", a.exclusiveRelease, a.updateServer)
+	api.DELETE("/servers/:id", a.exclusiveRelease, a.deleteServer)
+	api.POST("/servers/:id/connect", a.exclusiveRelease, a.connectServer)
+	api.DELETE("/servers/:id/connect", a.exclusiveRelease, a.disconnectServer)
 	api.GET("/servers/:id/nginx", a.listNginx)
 	api.GET("/servers/:id/nginx/files", localTool, a.listNginxFiles)
 	api.PUT("/servers/:id/nginx/title", a.updateProjectTitle)
@@ -91,13 +101,15 @@ func (a *API) Router() *gin.Engine {
 	api.POST("/servers/:id/deploy/uploads", a.startUpload)
 	api.POST("/servers/:id/deploy/uploads/:uploadId/files", a.uploadFile)
 	api.DELETE("/servers/:id/deploy/uploads/:uploadId", a.cancelUpload)
-	api.POST("/servers/:id/deploy", a.deploy)
-	api.POST("/servers/:id/deploy/project", localTool, a.deployProject)
+	api.POST("/servers/:id/deploy", a.exclusiveRelease, a.deploy)
+	api.POST("/servers/:id/deploy/project", localTool, a.exclusiveRelease, a.deployProject)
 	api.GET("/servers/:id/bindings", localTool, a.siteBindings)
 	api.PUT("/servers/:id/bindings", localTool, a.siteBindings)
 	api.GET("/system/npm-cache", localTool, a.npmCacheStatus)
 	api.DELETE("/system/npm-cache", localTool, a.clearNPMCache)
 	analysis := api.Group("/analysis", localTool)
+	analysis.POST("/projects/:projectId/build", a.buildTool)
+	analysis.POST("/menu-window", a.readMenuPage)
 	analysis.POST("/pick-project", a.pickProject)
 	analysis.POST("/projects/:projectId/folder", a.projectFolder)
 	analysis.GET("/projects", a.listAnalysisProjects)

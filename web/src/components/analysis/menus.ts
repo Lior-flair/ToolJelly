@@ -19,10 +19,10 @@ export type MenuIndex = {
   rows: { page: string; route: string }[]
 }
 const defaults = {
-  title: ['meta.title','menuName','title','label','text','nameZh','menuTitle','resourceName','name'],
-  path: ['path','routePath','menuPath','url','router','route','menuUrl','link'],
-  component: ['component','componentPath','componentKey','view','viewPath','filePath','page','componentName'],
-  children: ['children','childList','childMenus','menus','subMenus','child','items','routes','list','menuList','childrenList'],
+  title: ['meta.title','meta.label','menu_name','menuName','title','label','text','nameZh','menuTitle','resourceName','name'],
+  path: ['path','route_path','menu_path','routePath','menuPath','url','router','route','menuUrl','link'],
+  component: ['component','component_path','componentPath','componentKey','view','viewPath','filePath','page','componentName'],
+  children: ['children','submenus','childNodes','childList','childMenus','menus','subMenus','child','items','routes','list','menuList','childrenList'],
 }
 function read(obj: unknown, key: string): unknown {
   for (const part of key.split('.')) {
@@ -47,7 +47,7 @@ export function parseMenus(raw: string, hints: MenuIndex['hints'], fields: Parti
   ]
   const title = keys('title'), path = keys('path'), component = keys('component'), children = keys('children')
   const list: Menu[] = []
-  const clean = (v: string) => v.split(/[?#]/)[0]
+  const clean = (v: string) => v.replace(/^#\//,'/').split(/[?#]/)[0]
   const visited = new Set<unknown>()
   function walk(value: unknown, parent = '', base = '', depth = 0) {
     if (!value || typeof value !== 'object' || visited.has(value) || depth > 48) return
@@ -56,11 +56,11 @@ export function parseMenus(raw: string, hints: MenuIndex['hints'], fields: Parti
       const byID = new Map<string, unknown>()
       const groups = new Map<unknown, unknown[]>()
       for (const item of value) {
-        const id = first(item,['id','menuId','resourceId'])
+        const id = first(item,['id','menuId','menu_id','resourceId'])
         if (id) byID.set(id,item)
       }
       for (const item of value) {
-        const ancestor = byID.get(first(item,['parentId','pid','parentMenuId','parent_id']))
+        const ancestor = byID.get(first(item,['parentId','pid','parentMenuId','parent_id','parent_menu_id']))
         if (ancestor && item !== ancestor) {
           if (!groups.has(ancestor)) groups.set(ancestor,[])
           groups.get(ancestor)!.push(item)
@@ -89,8 +89,8 @@ export function parseMenus(raw: string, hints: MenuIndex['hints'], fields: Parti
       return
     }
     const full = [parent, name].filter(Boolean).join(' / ')
-    const absolute = !route || route.startsWith('/') ? route : base + '/' + route
-    if ((!hasChildren || (view && !/^(layout|parentview|routeview|basiclayout|blanklayout)$/i.test(view))) &&
+    const absolute = !route || route.startsWith('/') ? route : base.replace(/\/$/,'') + '/' + route
+    if ((route || view) && (!hasChildren || (view && !/^(layout|parentview|routeview|basiclayout|blanklayout)$/i.test(view))) &&
         !/^(button|btn|action|F)$/i.test(first(obj,['menuType','type'])) && !/^https?:/i.test(route)) {
       list.push({ title: full, path: absolute, component: view })
     }

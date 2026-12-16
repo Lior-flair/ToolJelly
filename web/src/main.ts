@@ -28,6 +28,7 @@ import App from './App.vue'
 import './workspace.css'
 import './glass.css'
 import './resources.css'
+import './phase3.css'
 
 const app = createApp(App)
 

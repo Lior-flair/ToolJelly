@@ -4,15 +4,18 @@ import { Modal, message } from 'ant-design-vue'
 import { FolderOpenOutlined, PlusOutlined, ReloadOutlined, CodeOutlined, CloudServerOutlined, GlobalOutlined } from '@ant-design/icons-vue'
 import { api, messageOf } from '../api'
 import { t } from '../i18n'
+import ProjectTask from './ProjectTask.vue'
+import type { Server } from '../types'
 import BuildProfiles from './BuildProfiles.vue'
 import { dateLabel, kinds, type Project } from '../resources'
 
-const props = defineProps<{projects:Project[]; current?:number}>()
-const emit = defineEmits<{refresh:[select?:number]; select:[id:number]}>()
+const props = defineProps<{projects:Project[]; current?:number; server?:Server}>()
+const emit = defineEmits<{busy:[flag:boolean];refresh:[select?:number]; select:[id:number]}>()
 const query = ref('')
 const kind = ref('')
 const status = ref('')
 const activeTab = ref('basic')
+const task = ref<Project>()
 const draft = ref<Partial<Project>>()
 const busy = ref(false)
 const base = '/analysis/projects'
@@ -96,6 +99,7 @@ async function folder(p:Project,copy=false) {
           <button v-else @click="emit('select',p.id)">{{ t('选择') }}</button>
           <a-popover trigger="click" placement="bottomRight"><button :aria-label="t('操作')">•••</button>
             <template #content><div class="pick-menu compact">
+              <button v-if="p.root && (p.kind==='backend'||p.kind==='tool')" @click="task=p">{{ p.kind==='backend'?t('后端发布'):t('构建工具') }}</button>
               <button @click="editProject(p)">{{ t('查看与编辑') }}</button>
               <button v-if="p.valid" @click="folder(p)">{{ t('打开目录') }}</button>
               <button v-if="p.root" @click="folder(p,true)">{{ t('复制路径') }}</button>
@@ -107,7 +111,8 @@ async function folder(p:Project,copy=false) {
       <a-empty v-if="!rows.length" :description="t('暂无匹配记录')"/>
     </div>
   </section>
-  <a-modal centered :width="600" :body-style="{maxHeight:'68dvh', overflowY:'auto', paddingRight:'6px'}" :open="!!draft" :title="draft?.id?t('编辑项目'):t('新增项目')" :closable="!busy" :mask-closable="!busy" :keyboard="!busy" @cancel="draft=undefined">
+  <ProjectTask v-if="task" :project="task" :server="server" @busy="emit('busy',$event)" @close="task=undefined"/>
+  <a-modal wrap-class-name="jelly-dialog" centered :width="600" :body-style="{maxHeight:'68dvh', overflowY:'auto', paddingRight:'6px'}" :open="!!draft" :title="draft?.id?t('编辑项目'):t('新增项目')" :closable="!busy" :mask-closable="!busy" :keyboard="!busy" @cancel="draft=undefined">
     <a-form v-if="draft" layout="vertical" :disabled="busy">
       <a-tabs v-model:activeKey="activeTab">
         <a-tab-pane key="basic" :tab="t('基本信息')">
@@ -122,7 +127,7 @@ async function folder(p:Project,copy=false) {
           <a-form-item :label="t('项目描述')"><a-textarea v-model:value="draft.description"/></a-form-item>
           <small v-if="draft.createdAt">{{ t('创建时间') }} · {{ dateLabel(draft.createdAt) }}</small>
         </a-tab-pane>
-        <a-tab-pane v-if="draft.profiles && (draft.kind==='frontend' || draft.frontend)" key="profiles" :tab="t('多环境构建配置')">
+        <a-tab-pane v-if="draft.profiles && (draft.kind==='frontend' || draft.kind==='tool' || draft.frontend)" key="profiles" :tab="t('多环境构建配置')">
           <BuildProfiles :profiles="draft.profiles"/>
         </a-tab-pane>
       </a-tabs>

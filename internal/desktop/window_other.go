@@ -26,3 +26,5 @@ func Show(_ string, url string) error {
 	}
 	return command.Wait()
 }
+
+func MenuWindow(site, origin, language string) error { return fmt.Errorf("WebView2 unavailable") }

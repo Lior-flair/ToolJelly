@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { api, messageOf } from '../../api'
 import { t } from '../../i18n'
 import { address, getMenu, suggest, type LoginHints, type MenuSource } from './menuSource'
 
 const props = defineProps<{ hints?: LoginHints; saved?: MenuSource | null }>()
 const emit = defineEmits<{ result: [text: string, source?: MenuSource]; busy: [value: boolean] }>()
-const hints = props.hints || {environments:[{name:''}],login:'',endpoints:[]}
+const hints:LoginHints = {
+  environments:props.hints?.environments?.length ? props.hints.environments : [{name:''}],
+  login:props.hints?.login || '', endpoints:props.hints?.endpoints || [],
+}
 const env = ref(Math.max(0,hints.environments.findIndex(item => {
   const candidate = suggest(hints,item)
   return props.saved && address(candidate.site) === props.saved.site &&
@@ -17,7 +21,7 @@ const endpoint = ref(props.saved?.endpoint || guess.value.endpoint)
 const method = ref<MenuSource['method']>(props.saved?.method || guess.value.method)
 const loginURL = computed(() => address(site.value.trim()))
 const menuURL = computed(() => address(endpoint.value.trim(),loginURL.value || undefined))
-const expanded = ref(!endpoint.value)
+const expanded = ref(false)
 const waiting = ref(false)
 const reading = ref(false)
 const error = ref('')
@@ -104,6 +108,21 @@ async function read(automatic = false) {
   }
 }
 
+async function openPage() {
+  if (!loginURL.value) return
+  reset()
+  const current = request = new AbortController()
+  waiting.value = true
+  emit('busy', true)
+  try {
+    const {data,status}=await api.post('/analysis/menu-window',{site:loginURL.value},{timeout:0,signal:current.signal})
+    if (request!==current || status===204) return
+    received.value=true
+    emit('result',JSON.stringify(data))
+  } catch(e) { if (!current.signal.aborted) error.value=messageOf(e) }
+  finally { if(request===current) stop() }
+}
+
 function openLogin() {
   if (!ready.value) return
   reset()
@@ -132,6 +151,12 @@ function openLogin() {
         :options="hints.environments.map((e,value) => ({value,label:e.name}))" style="min-width:120px" />
       <a-input v-model:value="site" :disabled="waiting || reading" :placeholder="t('系统登录地址，例如 https://example.com/login')" />
     </div>
+    <small>{{ t('在独立窗口完成网页登录，展开导航，点击“读取页面菜单”。无需登录接口。') }}</small>
+    <small>{{ t('没有链接的菜单可先逐项点击，页面路由变化后再读取。') }}</small>
+    <div class="buttons">
+      <a-button v-if="waiting || reading" @click="reset">{{ t('停止获取') }}</a-button>
+      <a-button v-else type="primary" :disabled="!loginURL" @click="openPage">{{ t('打开登录页面') }}</a-button>
+    </div>
     <details :open="expanded" @toggle="expanded = ($event.target as HTMLDetailsElement).open">
       <summary>{{ t('高级配置') }} · {{ t('菜单接口') }} · {{ method }} {{ menuURL || endpoint || t('请选择或填写接口地址') }}</summary>
       <div class="address">
@@ -141,18 +166,20 @@ function openLogin() {
       <a-select v-if="guess.choices.length" :disabled="waiting || reading" style="width:100%" :placeholder="t('从源码识别的接口中选择')"
         :value="undefined" :options="guess.choices.map((c,value) => ({value,label:c.method+' '+c.endpoint}))"
         @change="(v:number) => { endpoint=guess.choices[v].endpoint; method=guess.choices[v].method }" />
-    </details>
     <small v-if="(site && !loginURL) || (endpoint && loginURL && !menuURL)">{{ t('请使用目标系统的 HTTP 或 HTTPS 地址，不要包含凭据或查询参数。') }}</small>
     <small v-else-if="differentOrigin">{{ t('登录和菜单服务地址不同，请核对两个域名。') }}</small>
-    <a-alert v-if="error" type="warning" :message="error" />
-    <small v-else-if="received">{{ t('已收到响应，请核对下方菜单后应用。') }}</small>
+
+
     <small v-else-if="waiting">{{ t('请在新窗口登录并返回此处，工具将自动获取菜单。') }}</small>
     <small v-else>{{ t('请核对地址，在目标系统登录。仅支持允许当前页面通过浏览器登录会话读取的菜单接口。') }}</small>
     <div class="buttons">
       <a-button v-if="waiting || reading" @click="reset">{{ t('停止获取') }}</a-button>
-      <a-button v-else type="primary" :disabled="!ready" @click="openLogin">{{ t('打开登录页面') }}</a-button>
-      <a-button :disabled="!ready" :loading="reading" @click="read()">{{ t('已登录，获取菜单') }}</a-button>
+      <a-button v-else :disabled="!ready" @click="openLogin">{{ t('登录获取') }}</a-button>
+      <a-button :disabled="!ready || waiting" :loading="reading" @click="read()">{{ t('已登录，获取菜单') }}</a-button>
     </div>
+    </details>
+    <a-alert v-if="error" type="warning" :message="error" />
+    <small v-else-if="received">{{ t('已收到响应，请核对下方菜单后应用。') }}</small>
   </div>
 </template>
 

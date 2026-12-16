@@ -28,3 +28,7 @@ assert.equal(matchMenus(index,[{...menus[2],override:users}])[0].status,'manual'
 assert.equal(matchMenus(index,[{...menus[2],override:'missing.vue'}])[0].status,'missing')
 assert.deepEqual(parseMenus('{"data":[{"custom":"配置","loc":"admin/Users"}]}',{}, {title:'custom',component:'loc'}),[{title:'配置',component:'admin/Users',path:''}])
 console.log('Menu hierarchy, routing, inference, overrides and component ownership passed')
+
+const wrapped = parseMenus(JSON.stringify({result:[{menu_id:2,parent_menu_id:1,menu_name:'Users',route_path:'users'},{menu_id:1,menu_name:'Admin',menu_path:'#/admin/'}]}),{})
+assert.deepEqual(wrapped,[{title:'Admin / Users',path:'/admin/users',component:''}])
+assert.equal(parseMenus('[{"meta":{"label":"Home"},"path":"#/home?tab=1"}]',{})[0].path,'/home')

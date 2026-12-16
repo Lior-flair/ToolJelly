@@ -201,9 +201,9 @@ defineExpose({connect,add,working,connectingId})
       </table><a-empty v-if="!rows.length" :description="t('暂无匹配记录')"/>
     </div>
   </section>
-  <a-drawer
+  <a-drawer root-class-name="jelly-drawer"
     :open="open"
-    :title="authError ? t('重新登录') : editing ? t('编辑服务器') : t('服务器管理')"
+    :title="authError ? t('重新登录') : editing ? t('编辑服务器') : t('新增服务器')"
     :closable="!working" :mask-closable="!working" :keyboard="!working"
     placement="right"
     :width="480"
@@ -216,9 +216,6 @@ defineExpose({connect,add,working,connectingId})
     </div>
 
     <a-form layout="vertical" class="server-form" :disabled="working" @submit.prevent="saveServer()">
-      <div class="section-heading">
-        <span>{{ editing ? editing.name || editing.ip : t('添加服务器') }}</span>
-      </div>
       <a-alert v-if="authError" type="warning" show-icon :message="authError" :description="form.ip + ':' + form.port" />
       <a-form-item v-else :label="t('服务器地址')" :validate-status="form.ip && !validAddress ? 'error' : ''" :help="form.ip && !validAddress ? t('请输入有效的 IP、域名或 http(s) 链接') : ''" :extra="editing ? undefined : t('支持 192.168.1.10、server.example.com 或 https://server.example.com')">
         <a-input v-model:value="form.ip" inputmode="url" autocapitalize="none" :spellcheck="false" :placeholder="t('IP、域名或链接')" />
@@ -231,19 +228,24 @@ defineExpose({connect,add,working,connectingId})
 
         <a-form-item :label="t('连接端口')" :extra="t('默认端口为 22')"><a-input-number v-model:value="form.port" :min="1" :max="65535" /></a-form-item>
         <a-form-item :label="t('备注名称（可选）')"><a-input v-model:value="form.name" :placeholder="t('例如：公司网站服务器')" /></a-form-item>
-      <a-form-item :label="t('环境')"><a-select v-model:value="form.environment" :options="Object.entries(environments).map(([value,label])=>({value,label}))"/></a-form-item>
+        <a-form-item :label="t('环境')"><a-select v-model:value="form.environment" :options="Object.entries(environments).map(([value,label])=>({value,label}))"/></a-form-item>
         <a-form-item :label="t('备注')"><a-textarea v-model:value="form.note"/></a-form-item>
-        <div class="res-tools"><a-button :disabled="!canSave" @click="test">{{ t('测试连接') }}</a-button><a-button v-if="!editing" :disabled="!canSave" @click="saveServer(false)">{{ t('保存') }}</a-button></div>
       </div>
-      <a-button type="primary" html-type="submit" block size="large" :disabled="!canSave" :loading="saving">{{ authError ? t('验证并保存登录信息') : editing ? t('保存修改') : t('保存并连接') }}</a-button>
     </a-form>
+    <template #footer>
+      <div class="drawer-actions">
+        <a-button v-if="!authError" :disabled="!canSave||working" @click="test">{{ t('测试连接') }}</a-button>
+        <a-button v-if="!editing" :disabled="!canSave||working" @click="saveServer(false)">{{ t('保存') }}</a-button>
+        <a-button type="primary" :disabled="!canSave||working" :loading="saving" @click="saveServer()">{{ authError ? t('验证并保存登录信息') : editing ? t('保存修改') : t('保存并连接') }}</a-button>
+      </div>
+    </template>
   </a-drawer>
 </template>
 
 <style scoped>
 .server-form :deep(.ant-form-item) {margin-bottom:16px}
 .server-form :deep(.ant-input-password input:focus-visible) {outline:none!important}
-.server-form button[type=submit] {position:sticky;bottom:0;z-index:1}
+.drawer-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;padding:6px}
 .server-item {gap:4px;padding:12px 8px}
 .server-item .ant-btn-text {padding-inline:8px}
 .server-meta {margin-inline:5px}

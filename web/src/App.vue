@@ -3,6 +3,8 @@ import appIcon from '../../assets/app.ico'
 import zhCN from 'ant-design-vue/es/locale/zh_CN'
 import enUS from 'ant-design-vue/es/locale/en_US'
 import { locale, toggleLanguage, t } from './i18n'
+import { observeActions } from './activity'
+import ActivityPage from './components/ActivityPage.vue'
 import WindowFrame from './WindowFrame.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watchEffect } from 'vue'
 import { theme as antTheme, message } from 'ant-design-vue'
@@ -13,7 +15,7 @@ import {
   QrcodeOutlined,
   GlobalOutlined,
   AppstoreOutlined, TranslationOutlined, ArrowRightOutlined, DatabaseOutlined,
-  SafetyCertificateOutlined,
+  SafetyCertificateOutlined, HistoryOutlined,
 } from '@ant-design/icons-vue'
 import { api, messageOf } from './api'
 import WebsiteManager from './components/WebsiteManager.vue'
@@ -38,7 +40,8 @@ const projectManager = ref<InstanceType<typeof ProjectManager>>()
 const serverManager = ref<InstanceType<typeof ServerManager>>()
 const analysis = ref<InstanceType<typeof AnalysisWorkspace>>()
 const disconnecting = ref(false)
-const resourceBusy = computed(()=>!!(developer.value?.pending || developer.value?.dirty || wizard.value?.busy || wizard.value?.title || analysis.value?.locked || serverManager.value?.working || disconnecting.value))
+const taskBusy=ref(false)
+const resourceBusy = computed(()=>!!(taskBusy.value || developer.value?.pending || developer.value?.dirty || wizard.value?.busy || wizard.value?.title || analysis.value?.locked || serverManager.value?.working || disconnecting.value))
 const projectItems = computed(()=>projects.value.map((p,i)=>({
   id:p.id, name:p.name, hint:[kinds.value[p.kind],p.root].filter(Boolean).join(' · '),
   group:i<3 && p.lastUsed ? t('最近使用') : kinds.value[p.kind],
@@ -101,12 +104,17 @@ const release = computed(() => ([
   { key: 'sites', title: t('网站管理'), icon: GlobalOutlined },
 
 ] as const))
+const compactLabels = computed<Record<string,string>>(()=>({
+  home:t('工作台'),projects:t('项目'),servers:t('服务器'),sites:t('网站'),
+  analysis:t('源码分析'),media:t('转文字'),locale:t('多语言'),qr:t('二维码'),
+  dev:t('开发'),activity:t('日志'),
+}))
 const groups = computed(() => ([
   { name: t('概览'), items: [{ key: 'home', title: t('工作台'), icon: AppstoreOutlined }] },
   { name:t('资源管理'), items:[{key:'projects',title:t('项目管理'),icon:FolderOpenOutlined},{key:'servers',title:t('服务器管理'),icon:CloudServerOutlined}] },
   { name: t('网站发布'), items: release.value },
   { name: t('本地工具'), items: tools.value },
-  { name: t('开发'), items: [{ key: 'dev', title: t('开发者模式'), icon: CodeOutlined }] },
+  { name: t('开发'), items: [{ key: 'dev', title: t('开发者模式'), icon: CodeOutlined },{key:'activity',title:t('操作日志'),icon:HistoryOutlined}] },
 ] as const))
 type Page = typeof groups.value[number]['items'][number]['key']
 function resetScroll() {
@@ -114,6 +122,8 @@ function resetScroll() {
   document.getElementById('main-content')?.scrollTo(0, 0)
 }
 const page = ref<Page>(location.pathname === '/tools/qrcode/index.html' ? 'qr' : 'home')
+const stopLogging=observeActions(()=>page.value)
+onUnmounted(stopLogging)
 const current = computed(() => groups.value.flatMap(g => [...g.items]).find(i => i.key === page.value))
 const developer = ref<InstanceType<typeof DeveloperConsole>>()
 const wizard = ref<InstanceType<typeof WebsiteManager>>()
@@ -126,7 +136,7 @@ function navigate(next: Page) {
   if (developer.value?.pending) return message.info(t('正在处理配置，请稍候'))
   if (developer.value?.dirty) return message.warning(t('请先保存或重置配置'))
   if (wizard.value?.busy) return message.warning(t('请先完成或取消发布'))
-  if (analysis.value?.locked || serverManager.value?.working || disconnecting.value) return message.info(t('正在处理，请稍候'))
+  if (taskBusy.value || analysis.value?.locked || serverManager.value?.working || disconnecting.value) return message.info(t('正在处理，请稍候'))
   page.value = next
   resetScroll()
 }
@@ -231,7 +241,7 @@ onMounted(async () => {
           <section v-for="group in groups" :key="group.name">
             <small>{{ group.name }}</small>
             <button v-for="item in group.items" :key="item.key" :title="item.title" :aria-label="item.title" :aria-current="page === item.key ? 'page' : undefined" @click="navigate(item.key)">
-              <component :is="item.icon" /><span class="nav-label">{{ item.title }}</span>
+              <component :is="item.icon" /><span class="nav-label">{{ collapsed ? compactLabels[item.key] || item.title : item.title }}</span>
             </button>
           </section>
         </nav>
@@ -255,8 +265,9 @@ onMounted(async () => {
         <main id="main-content">
           <ServerManager ref="serverManager" :visible="page==='servers'" v-model:open="serverManagerOpen" :servers="servers"
             :connected-id="selectedServer?.id" @connected="onConnected" @updated="onServerUpdated" @servers-changed="loadServers" @disconnect="disconnect"/>
-          <ProjectManager v-if="page==='projects'" ref="projectManager" :projects="projects" :current="projectId" @refresh="loadProjects" @select="selectProject"/>
+          <ProjectManager :server="selectedServer" @busy="taskBusy=$event" v-if="page==='projects'" ref="projectManager" :projects="projects" :current="projectId" @refresh="loadProjects" @select="selectProject"/>
           <a-empty v-else-if="page==='sites' && !selectedServer" :description="t('尚未连接服务器')"><a-button @click="openServerManager">{{ t('选择服务器') }}</a-button></a-empty>
+          <ActivityPage @busy="taskBusy=$event" v-else-if="page==='activity'" :pages="groups.flatMap(g=>[...g.items])" :server="selectedServer" :projects="projects"/>
           <MediaTranscriber v-else-if="page === 'media'" />
           <QrcodePreview v-else-if="page === 'qr'" :dark="dark" />
           <LocalizationTool v-else-if="page === 'locale'" />

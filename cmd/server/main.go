@@ -22,6 +22,12 @@ import (
 var version = "dev"
 
 func main() {
+	if len(os.Args) == 5 && os.Args[1] == "--menu-window" {
+		if desktop.MenuWindow(os.Args[2], os.Args[3], os.Args[4]) != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 4 && os.Args[1] == "--setup-migrate" {
 		os.Exit(migrate(os.Args[2], os.Args[3]))
 	}

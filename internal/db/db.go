@@ -14,7 +14,7 @@ func Open(path string) (*gorm.DB, error) {
 		return nil, err
 	}
 	if err := database.AutoMigrate(
-		&model.SiteBinding{}, &model.Workspace{}, &model.Server{}, &model.NginxService{},
+		&model.Activity{}, &model.Release{}, &model.SiteBinding{}, &model.Workspace{}, &model.Server{}, &model.NginxService{},
 		&model.MediaTask{},
 		&model.AnalysisProject{}, &model.RouteParseTemplate{}, &model.RouteSnapshot{},
 		&model.ImportedRoute{}, &model.RoutePermission{}, &model.PageRouteMapping{},
@@ -22,6 +22,9 @@ func Open(path string) (*gorm.DB, error) {
 		&model.AnalysisLocalRoute{}, &model.AnalysisCondition{},
 		&model.AnalysisDependency{}, &model.AnalysisPageRouteLink{},
 	); err != nil {
+		return nil, err
+	}
+	if err := database.Model(&model.Release{}).Where("status = ?", "running").Update("status", "interrupted").Error; err != nil {
 		return nil, err
 	}
 	if err := database.Model(&model.MediaTask{}).Where("status IN ?", []string{"preparing", "recognizing"}).Updates(map[string]any{

@@ -10,6 +10,7 @@ import { matchMenus, menuTitle, mergeMenus, pageFiles, parseMenus, type Menu, ty
 const props = defineProps<{ index: MenuIndex; project: number }>()
 const emit = defineEmits<{ applied: [menus: Menu[], source?: MenuSource]; close: [] }>()
 const mode = ref('login')
+const sample = JSON.stringify({data:[{menuName:'Admin',path:'/admin',children:[{meta:{title:'Users'},path:'users',component:'admin/Users'}]}]},null,2)
 const busy = ref(false)
 const source = ref<MenuSource>()
 const raw = ref('')
@@ -55,6 +56,7 @@ async function choose() {
   if (!file || !input.value) return
   input.value.value = ''
   try {
+    if(file.size>10*1024*1024) return message.warning(t('菜单文件不能超过 10 MB'))
     const text = await file.text()
     if (mode.value === 'manual') receive(text)
   } catch (e) { message.error(messageOf(e)) }
@@ -74,7 +76,7 @@ async function apply() {
 </script>
 
 <template>
-  <a-modal open :title="t('导入菜单')" :width="760" :ok-text="t('应用菜单')" :cancel-text="t('取消')"
+  <a-modal open centered wrap-class-name="jelly-dialog" :body-style="{maxHeight:'68dvh',overflowY:'auto',paddingRight:'8px'}" :title="t('导入菜单')" :width="760" :ok-text="t('应用菜单')" :cancel-text="t('取消')"
     :confirm-loading="saving" :ok-button-props="{disabled: busy || !menus.length || (!raw.trim() && !Object.keys(overrides).length)}" @ok="apply" @cancel="!saving && emit('close')">
     <div class="menu-import">
       <a-radio-group v-model:value="mode" :disabled="saving" option-type="button"
@@ -87,6 +89,11 @@ async function apply() {
         <a-button @click="input?.click()">{{ t('选择 JSON') }}</a-button>
         <input hidden ref="input" type="file" accept=".json,application/json" @change="choose" />
       </div>
+      <details>
+        <summary>{{ t('JSON 示例与字段说明') }}</summary>
+        <small>{{ t('支持嵌套数组、平铺的 id / parentId 和外层 data。可在高级配置指定字段路径，例如 meta.title。') }}</small>
+        <pre>{{ sample }}</pre>
+      </details>
       <a-textarea v-model:value="raw" :rows="3" :placeholder="t('粘贴菜单 JSON，自动预览匹配结果')" />
       </template>
       <small v-if="!index.hints.patterns">{{ t('旧索引仅支持基础匹配。刷新索引后可识别菜单生成规则和语言包。') }}</small>

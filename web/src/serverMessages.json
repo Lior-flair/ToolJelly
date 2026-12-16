@@ -1,4 +1,9 @@
 [
+["menu window unavailable","无法打开网页登录窗口，请确认 WebView2 可用"],
+["deployment in progress","正在发布，请稍候"],
+["snapshot unavailable","找不到可恢复的快照"],
+["artifact size mismatch","上传的文件大小不一致"],
+["could not save history","无法保存发布历史"],
 ["invalid build profile","请检查包管理器、安装方式、脚本名、产物目录和环境文件"],
 ["website linked to a different project","此网站已关联其他项目，请先切换项目或调整关联。"],
 ["website changed","网站已变化，请刷新网站列表"],

@@ -19,11 +19,14 @@ export function address(value: string, site?: string) {
 
 export function suggest(hints: LoginHints, env: Environment) {
   const base = env.base?.replace(/\/$/,'') || ''
-  const origin = env.site || (base.startsWith('http') ? new URL(base).origin : '')
-  const site = origin && new URL(origin).pathname === '/' && hints.login
-    ? new URL(hints.login,origin).href : origin
+  const safeURL = (value:string,base?:string) => {
+    try { return new URL(value,base) } catch { return undefined }
+  }
+  const origin = env.site || (base.startsWith('http') ? safeURL(base)?.origin || '' : '')
+  const site = origin && safeURL(origin)?.pathname === '/' && hints.login
+    ? safeURL(hints.login,origin)?.href || origin : origin
   const choices = hints.endpoints.map(e => {
-    const prefix = base.startsWith('http') ? new URL(base).pathname : base
+    const prefix = base.startsWith('http') ? safeURL(base)?.pathname || '' : base
     const path = prefix && e.url.startsWith(prefix + '/') ? e.url.slice(prefix.length) : e.url
     const endpoint = e.url.startsWith('http') ? e.url : base + path
     return {endpoint,method:e.method,score:e.score}
