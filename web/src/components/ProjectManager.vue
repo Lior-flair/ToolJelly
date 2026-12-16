@@ -4,6 +4,7 @@ import { Modal, message } from 'ant-design-vue'
 import { FolderOpenOutlined, PlusOutlined, ReloadOutlined, CodeOutlined, CloudServerOutlined, GlobalOutlined } from '@ant-design/icons-vue'
 import { api, messageOf } from '../api'
 import { t } from '../i18n'
+import BuildProfiles from './BuildProfiles.vue'
 import { dateLabel, kinds, type Project } from '../resources'
 
 const props = defineProps<{projects:Project[]; current?:number}>()
@@ -11,6 +12,7 @@ const emit = defineEmits<{refresh:[select?:number]; select:[id:number]}>()
 const query = ref('')
 const kind = ref('')
 const status = ref('')
+const activeTab = ref('basic')
 const draft = ref<Partial<Project>>()
 const busy = ref(false)
 const base = '/analysis/projects'
@@ -18,8 +20,13 @@ const rows = computed(() => props.projects.filter(p =>
   (!kind.value || p.kind === kind.value) &&
   (!status.value || (status.value==='unbound' ? !p.root : !!p.root && p.valid === (status.value === 'valid'))) &&
   [p.name,p.root,p.stack].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())))
+function editProject(p:Project) {
+  activeTab.value='basic'
+  draft.value={...p, profiles:JSON.parse(JSON.stringify(p.profiles || {}))}
+}
 function add() {
-  draft.value = {name:'', key:'local-'+Date.now(),kind:'frontend',root:'',frontend:'',stack:'',description:''}
+  activeTab.value='basic'
+  draft.value = {profiles:{}, name:'', key:'local-'+Date.now(),kind:'frontend',root:'',frontend:'',stack:'',description:''}
 }
 defineExpose({add})
 
@@ -84,12 +91,12 @@ async function folder(p:Project,copy=false) {
           <div><strong>{{ p.name }}</strong> <em v-if="current===p.id">✓ {{ t('当前') }}</em>
             <small :title="p.root">{{ p.root || t('未绑定目录') }}</small></div></div></td>
         <td>{{ kinds[p.kind] }}</td><td>{{ p.stack || '—' }}</td><td>{{ dateLabel(p.lastUsed) }}</td>
-        <td><button v-if="!p.valid && p.root" class="invalid" @click="draft={...p}">{{ t('目录失效') }}</button>
+        <td><button v-if="!p.valid && p.root" class="invalid" @click="editProject(p)">{{ t('目录失效') }}</button>
           <button v-else-if="current===p.id && p.valid" @click="folder(p)">{{ t('打开') }}</button>
           <button v-else @click="emit('select',p.id)">{{ t('选择') }}</button>
           <a-popover trigger="click" placement="bottomRight"><button :aria-label="t('操作')">•••</button>
             <template #content><div class="pick-menu compact">
-              <button @click="draft={...p}">{{ t('查看与编辑') }}</button>
+              <button @click="editProject(p)">{{ t('查看与编辑') }}</button>
               <button v-if="p.valid" @click="folder(p)">{{ t('打开目录') }}</button>
               <button v-if="p.root" @click="folder(p,true)">{{ t('复制路径') }}</button>
               <button class="invalid" @click="remove(p)">{{ t('删除') }}</button>
@@ -100,18 +107,25 @@ async function folder(p:Project,copy=false) {
       <a-empty v-if="!rows.length" :description="t('暂无匹配记录')"/>
     </div>
   </section>
-  <a-modal :open="!!draft" :title="draft?.id?t('编辑项目'):t('新增项目')" :closable="!busy" :mask-closable="!busy" :keyboard="!busy" @cancel="draft=undefined">
+  <a-modal centered :width="600" :body-style="{maxHeight:'68dvh', overflowY:'auto', paddingRight:'6px'}" :open="!!draft" :title="draft?.id?t('编辑项目'):t('新增项目')" :closable="!busy" :mask-closable="!busy" :keyboard="!busy" @cancel="draft=undefined">
     <a-form v-if="draft" layout="vertical" :disabled="busy">
-      <a-form-item :label="t('项目目录')" required>
-        <div class="res-tools"><a-input readonly :value="draft.root" :title="draft.root"/><a-button @click="pick()"><FolderOpenOutlined/>{{ t('选择目录') }}</a-button>
-        <a-button v-if="draft.id && draft.root && projects.some(p=>p.id===draft?.id && p.root===draft?.root)" @click="pick(true)">{{ t('重新识别') }}</a-button></div>
-      </a-form-item>
-      <a-form-item :label="t('项目名称')" required><a-input v-model:value="draft.name" :maxlength="80"/></a-form-item>
-      <a-form-item :label="t('项目类型')"><a-select v-model:value="draft.kind" :options="Object.entries(kinds).map(([value,label])=>({value,label}))"/></a-form-item>
-      <a-form-item :label="t('技术栈')"><a-input v-model:value="draft.stack"/></a-form-item>
-      <a-form-item :label="t('前端子目录')" :extra="t('相对项目根目录，例如 web。前端项目默认使用根目录，其他类型可填 . 指定根目录。')"><a-input v-model:value="draft.frontend"/></a-form-item>
-      <a-form-item :label="t('项目描述')"><a-textarea v-model:value="draft.description"/></a-form-item>
-      <small v-if="draft.createdAt">{{ t('创建时间') }} · {{ dateLabel(draft.createdAt) }}</small>
+      <a-tabs v-model:activeKey="activeTab">
+        <a-tab-pane key="basic" :tab="t('基本信息')">
+          <a-form-item :label="t('项目目录')" required>
+            <div class="res-tools"><a-input readonly :value="draft.root" :title="draft.root"/><a-button @click="pick()"><FolderOpenOutlined/>{{ t('选择目录') }}</a-button>
+            <a-button v-if="draft.id && draft.root && projects.some(p=>p.id===draft?.id && p.root===draft?.root)" @click="pick(true)">{{ t('重新识别') }}</a-button></div>
+          </a-form-item>
+          <a-form-item :label="t('项目名称')" required><a-input v-model:value="draft.name" :maxlength="80"/></a-form-item>
+          <a-form-item :label="t('项目类型')"><a-select v-model:value="draft.kind" :options="Object.entries(kinds).map(([value,label])=>({value,label}))"/></a-form-item>
+          <a-form-item :label="t('技术栈')"><a-input v-model:value="draft.stack"/></a-form-item>
+          <a-form-item :label="t('前端子目录')" :extra="t('相对项目根目录，例如 web。前端项目默认使用根目录，其他类型可填 . 指定根目录。')"><a-input v-model:value="draft.frontend"/></a-form-item>
+          <a-form-item :label="t('项目描述')"><a-textarea v-model:value="draft.description"/></a-form-item>
+          <small v-if="draft.createdAt">{{ t('创建时间') }} · {{ dateLabel(draft.createdAt) }}</small>
+        </a-tab-pane>
+        <a-tab-pane v-if="draft.profiles && (draft.kind==='frontend' || draft.frontend)" key="profiles" :tab="t('多环境构建配置')">
+          <BuildProfiles :profiles="draft.profiles"/>
+        </a-tab-pane>
+      </a-tabs>
     </a-form>
     <template #footer>
       <a-button :disabled="busy" @click="draft=undefined">{{ t('取消') }}</a-button>

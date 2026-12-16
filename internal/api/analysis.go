@@ -50,7 +50,7 @@ func (a *API) createAnalysisProject(c *gin.Context) {
 	if input.Stack == "" && input.Kind == "" {
 		input.Stack = "vue"
 	}
-	project := model.AnalysisProject{Root: input.Root, Frontend: input.Frontend, Kind: input.Kind, Description: input.Description, Name: strings.TrimSpace(input.Name), Key: input.Key, Stack: input.Stack, ScanConfigJSON: "{}", AllowedHostsJSON: "[]"}
+	project := model.AnalysisProject{Profiles: input.Profiles, Root: input.Root, Frontend: input.Frontend, Kind: input.Kind, Description: input.Description, Name: strings.TrimSpace(input.Name), Key: input.Key, Stack: input.Stack, ScanConfigJSON: "{}", AllowedHostsJSON: "[]"}
 	if err := a.DB.Create(&project).Error; err != nil {
 		fail(c, http.StatusConflict, "project key already exists")
 		return
@@ -77,6 +77,10 @@ func (a *API) updateAnalysisProject(c *gin.Context) {
 		}
 		if !a.validateSettings(c, input, old.Root) {
 			return
+		}
+		if input.Profiles != nil {
+			raw, _ := json.Marshal(input.Profiles)
+			changes["profiles"] = string(raw)
 		}
 		changes["kind"] = input.Kind
 		changes["root"] = input.Root
@@ -119,7 +123,7 @@ func (a *API) deleteAnalysisProject(c *gin.Context) {
 		if err := tx.Where("project_id = ?", id).Delete(&model.RouteParseTemplate{}).Error; err != nil {
 			return err
 		}
-		for _, record := range []any{&model.PageRouteMapping{}, &model.AnalysisPageRouteLink{}, &model.AnalysisDependency{}, &model.AnalysisCondition{}, &model.AnalysisLocalRoute{}, &model.AnalysisUsage{}, &model.AnalysisEndpoint{}, &model.AnalysisCodeUnit{}, &model.AnalysisScan{}} {
+		for _, record := range []any{&model.SiteBinding{}, &model.PageRouteMapping{}, &model.AnalysisPageRouteLink{}, &model.AnalysisDependency{}, &model.AnalysisCondition{}, &model.AnalysisLocalRoute{}, &model.AnalysisUsage{}, &model.AnalysisEndpoint{}, &model.AnalysisCodeUnit{}, &model.AnalysisScan{}} {
 			if tx.Migrator().HasTable(record) {
 				if err := tx.Where("project_id = ?", id).Delete(record).Error; err != nil {
 					return err

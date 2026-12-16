@@ -194,7 +194,9 @@ func (a *API) validateDeployment(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"portInUse": strings.TrimSpace(string(portOutput)) == "used", "pathState": strings.TrimSpace(string(pathOutput))})
 }
 
-func (a *API) deploy(c *gin.Context) {
+func (a *API) deploy(c *gin.Context) { a.publishDeployment(c, nil) }
+
+func (a *API) publishDeployment(c *gin.Context, release *projectRelease) {
 	id, ok := idParam(c)
 	if !ok {
 		return
@@ -295,7 +297,7 @@ func (a *API) deploy(c *gin.Context) {
 		}
 		defer cleanupUploadDirectory(staged.Directory)
 	}
-	if len(form.File["files"]) == 0 && (staged == nil || len(staged.Files) == 0) {
+	if release == nil && len(form.File["files"]) == 0 && (staged == nil || len(staged.Files) == 0) {
 		fail(c, http.StatusBadRequest, "at least one artifact is required")
 		return
 	}
@@ -319,7 +321,20 @@ func (a *API) deploy(c *gin.Context) {
 	}
 	emit("prepare", "running", fmt.Sprintf("Deployment target verified: %s:%d -> %s", mode, port, root))
 
-	if staged != nil {
+	if release != nil {
+		task, err := os.MkdirTemp("", "tooljelly-project-")
+		if err != nil {
+			failStream("build", err)
+			return
+		}
+		defer cleanupUploadDirectory(task)
+		files, err := release.prepare(c.Request.Context(), task, buildMode, emitEvent)
+		if err != nil {
+			failStream("build", err)
+			return
+		}
+		staged = &uploadSession{Directory: task, Files: files}
+	} else if staged != nil {
 		emit("prepare", "running", fmt.Sprintf("Staged upload session contains %d source files", len(staged.Files)))
 		artifacts, buildErr := prepareLocalArtifacts(c.Request.Context(), staged, buildMode, emitEvent)
 		if buildErr != nil {
@@ -442,6 +457,12 @@ cp -a ` + shellQuote(workspace) + `/. ` + shellQuote(root) + `/`
 			return
 		}
 		emit("nginx", "done", strings.TrimSpace(testOutput+" "+reloadOutput))
+	}
+	if release != nil {
+		if err := a.saveBinding(release.binding); err != nil {
+			emit("binding", "error", "site published but project association failed")
+			return
+		}
 	}
 	emit("complete", "done", "Deployment completed")
 }

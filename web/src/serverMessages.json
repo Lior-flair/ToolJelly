@@ -1,4 +1,13 @@
 [
+["invalid build profile","请检查包管理器、安装方式、脚本名、产物目录和环境文件"],
+["website linked to a different project","此网站已关联其他项目，请先切换项目或调整关联。"],
+["website changed","网站已变化，请刷新网站列表"],
+["invalid build output path","产物目录无效，请检查项目配置或先构建"],
+["project exceeds file or size limit","项目超过 500 MB 或文件数量上限"],
+["symbolic links are not supported in project releases","项目发布不支持符号链接"],
+["select a built website directory","请选择构建后的静态网站目录"],
+["index.html missing from build output","产物目录缺少 index.html"],
+["site published but project association failed","网站已发布，但关联保存失败，请在网站管理中手动关联"],
 ["响应不是有效 JSON","Response is not valid JSON"],
 ["选择前端项目目录，确认后立即开始本地只读扫描。","Choose a frontend folder to start a local read-only scan."],
 ["无法打开 Windows 目录选择器","Cannot open the Windows folder picker"],

@@ -2,7 +2,7 @@
 import { serverText } from '../serverText'
 import { t } from '../i18n'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { message } from 'ant-design-vue'
+import { message, Modal } from 'ant-design-vue'
 import {
   CheckCircleFilled,
   CloudUploadOutlined,
@@ -21,6 +21,7 @@ import {
 import FieldHint from './FieldHint.vue'
 import { siteNameOf as serviceName, siteURL } from '../sites'
 import { api, messageOf } from '../api'
+import {canPublish, defaultProfile, environments, type Project, type SiteBinding} from '../resources'
 import type { NginxBlock, Server } from '../types'
 
 type Mode = 'create' | 'replace'
@@ -54,12 +55,32 @@ type DeployEvent = {
 }
 type TerminalLine = { kind: 'command' | 'stdout' | 'stderr' | 'system'; text: string }
 
-const props = defineProps<{ server: Server; mode: Mode; service?: NginxBlock }>()
+const props = defineProps<{ server: Server; project?: Project; binding?: SiteBinding; mode: Mode; service?: NginxBlock }>()
 const emit = defineEmits<{ published: []; finished: [] }>()
 
+const mismatch = computed(() => props.binding && props.binding.projectId !== props.project?.id)
+const useProject = ref(canPublish(props.project) && !mismatch.value)
+const environment = ref(props.binding?.environment || props.server.environment || 'other')
+const profile = computed(() => props.project?.profiles?.[environment.value] || defaultProfile())
+const projectMode = ref<'source'|'prebuilt'>('prebuilt')
+watch(environment, () => { projectMode.value='prebuilt' })
+function confirmProject() {
+  const p = profile.value
+  const action = projectMode.value === 'source' ? p.manager+' run '+p.script : t('直接发布产物')
+  return new Promise<boolean>(resolve=>{
+    Modal.confirm({
+      title: t('确认项目发布'),
+      content: [props.project?.name,environments.value[environment.value],action,p.output,
+        (props.server.name || props.server.ip)+' ('+props.server.ip+')',publishedPort.value,targetRoot.value,
+        isCreate.value ? t('创建独立网站') : t('将清空网站目录并替换全部文件')].join(' · '),
+      okText:t('确认发布'),cancelText:t('取消'),okType: isCreate.value ? 'primary':'danger',
+      onOk:()=>{resolve(true)},onCancel:()=>{resolve(false)}
+    })
+  })
+}
 const phase = ref<Phase>('form')
 watch(phase, () => window.scrollTo(0, 0), { flush: 'post' })
-const siteName = ref('')
+const siteName = ref(useProject.value ? (props.project?.name || '').replace(/[^a-zA-Z0-9-]/g,'-').slice(0,32) : '')
 const files = ref<File[]>([])
 const fileInput = ref<HTMLInputElement>()
 const folderInput = ref<HTMLInputElement>()
@@ -100,7 +121,7 @@ const siteNameValid = computed(() => /^[A-Za-z][A-Za-z0-9-]{1,31}$/.test(siteNam
 const totalSize = computed(() => files.value.reduce((sum, file) => sum + file.size, 0))
 const stageOrder = computed(() => {
   const zip = files.value.some(file => file.name.toLowerCase().endsWith('.zip'))
-  const base = zip ? ['upload', 'unzip', 'build', 'remote_upload', 'publish'] : ['upload', 'remote_upload', 'publish']
+  const base = useProject.value ? ['build','remote_upload','publish'] : zip ? ['upload', 'unzip', 'build', 'remote_upload', 'publish'] : ['upload', 'remote_upload', 'publish']
   return isCreate.value ? [...base, 'nginx'] : base
 })
 const stageLabels = computed<Record<string, string>>(() => ({
@@ -369,7 +390,7 @@ async function deploy() {
     message.warning(t('网站名称需为 2–32 位英文字母，可包含数字和连字符'))
     return
   }
-  if (!files.value.length) {
+  if (!useProject.value && !files.value.length) {
     message.warning(t('请选择 ZIP、构建产物或项目文件夹'))
     return
   }
@@ -380,6 +401,7 @@ async function deploy() {
     if (!target) return
   }
 
+  if (useProject.value && (!props.project || mismatch.value || !await confirmProject())) return
   busy.value = true
   const controller = new AbortController()
   deploymentController.value = controller
@@ -396,26 +418,32 @@ async function deploy() {
   stageStates.value.upload = 'running'
 
   try {
-    const { data } = await api.post(`/servers/${props.server.id}/deploy/uploads`, undefined, { signal: controller.signal })
-    const uploadId = data.uploadId as string
-    currentUploadId.value = uploadId
-    const total = Math.max(1, totalSize.value)
-    let completed = 0
-    for (const file of files.value) {
-      await uploadStagedFile(props.server.id, uploadId, file, artifactPath(file), loaded => {
-        uploadPercent.value = Math.round((completed + Math.min(file.size, loaded)) * 100 / total)
-        overallPercent.value = Math.round(uploadPercent.value / stageOrder.value.length)
-      }, controller.signal)
-      completed += file.size
-    }
-    uploadPercent.value = 100
-    stageStates.value.upload = 'done'
-    appendTerminal('system', t('本地文件读取完成：{0} 个文件，{1}', files.value.length, formatBytes(totalSize.value)))
-
     const body = new FormData()
     body.append('mode', props.mode)
-    body.append('uploadId', uploadId)
-    body.append('buildMode', buildMode.value)
+    if (useProject.value && props.project) {
+      body.append('projectId', String(props.project.id))
+      body.append('environment', environment.value)
+      body.append('buildMode', projectMode.value)
+      appendTerminal('system', props.project.name+' · '+profile.value.output)
+    } else {
+      const { data } = await api.post(`/servers/${props.server.id}/deploy/uploads`, undefined, { signal: controller.signal })
+      const uploadId = data.uploadId as string
+      currentUploadId.value = uploadId
+      const total = Math.max(1, totalSize.value)
+      let completed = 0
+      for (const file of files.value) {
+        await uploadStagedFile(props.server.id, uploadId, file, artifactPath(file), loaded => {
+          uploadPercent.value = Math.round((completed + Math.min(file.size, loaded)) * 100 / total)
+          overallPercent.value = Math.round(uploadPercent.value / stageOrder.value.length)
+        }, controller.signal)
+        completed += file.size
+      }
+      uploadPercent.value = 100
+      stageStates.value.upload = 'done'
+      appendTerminal('system', t('本地文件读取完成：{0} 个文件，{1}', files.value.length, formatBytes(totalSize.value)))
+      body.append('uploadId', uploadId)
+      body.append('buildMode', buildMode.value)
+    }
     if (isCreate.value && target) {
       body.append('port', String(target.port))
       body.append('root', target.root)
@@ -433,7 +461,7 @@ async function deploy() {
     }
 
     const stream = { consumed: 0, streamError: '' }
-    const response = await api.post(`/servers/${props.server.id}/deploy`, body, {
+    const response = await api.post(`/servers/${props.server.id}/deploy` + (useProject.value ? '/project' : ''), body, {
       timeout: 30 * 60_000,
       responseType: 'text',
       transformResponse: [(value) => value],
@@ -451,7 +479,12 @@ async function deploy() {
     emit('published')
   } catch (error) {
     if (controller.signal.aborted) return
+    const payload = (error as {response?:{data?:unknown}})?.response?.data
     deploymentError.value = messageOf(error)
+    if (typeof payload==='string') {
+      try { deploymentError.value = serverText(JSON.parse(payload).error) || deploymentError.value }
+      catch { /* keep the original transport error */ }
+    }
     message.error(deploymentError.value)
   } finally {
     busy.value = false
@@ -490,7 +523,32 @@ defineExpose({ busy, phase })
           <p v-else class="field-hint">{{ t('系统会自动生成端口和保存路径，也可在构建高级选项中自定义端口。') }}</p>
         </div>
 
-        <div class="upload-section">
+        <div v-if="canPublish(project)" class="source-switch">
+          <a-radio-group v-model:value="useProject" :disabled="preparing">
+            <a-radio-button :value="true" :disabled="!!mismatch">{{ t('当前项目') }}</a-radio-button>
+            <a-radio-button :value="false">{{ t('手动上传') }}</a-radio-button>
+          </a-radio-group>
+          <p v-if="mismatch">{{ t('此网站已关联其他项目，请先切换项目或调整关联。') }}</p>
+        </div>
+        <div v-if="useProject && project" class="project-source">
+          <strong>{{ project.name }}</strong>
+          <small>{{ project.root }}{{ project.frontend ? '/'+project.frontend : '' }}</small>
+          <label>{{ t('部署环境') }}
+            <a-select v-model:value="environment" :options="Object.entries(environments).map(([value,label])=>({value,label}))"/>
+          </label>
+          <a-radio-group v-model:value="projectMode">
+            <a-radio-button value="prebuilt">{{ t('直接发布产物') }}</a-radio-button>
+            <a-radio-button value="source" :disabled="profile.output==='.'">{{ t('构建源码') }}</a-radio-button>
+          </a-radio-group>
+          <div v-if="projectMode==='source'">
+            <code>{{ profile.manager }} {{ profile.install==='auto'?t('自动安装'):profile.install }} → {{ profile.manager }} run {{ profile.script }}</code>
+            <p v-if="profile.envFile">{{ t('环境文件') }} · {{ profile.envFile }}</p>
+            <small>{{ t('将在本机临时副本中运行项目脚本，仅构建可信项目。') }}</small>
+          </div>
+          <div>{{ t('产物目录') }} · <code>{{ profile.output }}</code></div>
+          <small>{{ t('发布成功后自动关联项目与网站。可在项目管理中修改环境配置。') }}</small>
+        </div>
+        <div v-else class="upload-section">
           <div class="field-label"><span>{{ t('网站文件') }}<FieldHint :text="t('构建产物通过 SFTP 上传至服务器。')" /></span><small>{{ t('支持 ZIP、静态文件或完整项目文件夹，最大 500MB') }}</small></div>
           <div
             class="upload-dropzone"
@@ -548,7 +606,7 @@ defineExpose({ busy, phase })
           <div v-if="advancedOpen" class="build-options-body">
             <label for="deployment-port"><span><strong>{{ isCreate ? t('自定义端口') : t('更新端口') }}<FieldHint text="Nginx listen" /></strong><small>{{ isCreate ? t('留空自动分配，范围 1–65535；发布前检查占用和防火墙。') : t('沿用原网站端口，更新时不可自定义。') }}</small></span><a-input-number v-if="isCreate" id="deployment-port" v-model:value="customPort" :min="1" :max="65535" :precision="0" :status="customPortValid ? undefined : 'error'" :placeholder="t('自动分配')" @blur="prepareSuggestion" /><a-input-number v-else id="deployment-port" :value="selectedService?.listenPort" disabled /></label>
             <p v-if="isCreate && !customPortValid" class="field-error" role="alert">{{ t('端口需为 1–65535 的整数。') }}</p>
-            <label><span><strong>{{ t('发布方式') }}<FieldHint :text="t('源码构建会执行 npm，直接发布只传输构建产物。')" /></strong><small>{{ t('选择源码构建或直接发布已有文件。') }}</small></span><a-radio-group v-model:value="buildMode"><a-radio-button value="auto">{{ t('自动识别') }}</a-radio-button><a-radio-button value="source">{{ t('构建源码') }}</a-radio-button><a-radio-button value="prebuilt">{{ t('直接发布产物') }}</a-radio-button></a-radio-group></label>
+            <label v-if="!useProject"><span><strong>{{ t('发布方式') }}<FieldHint :text="t('源码构建会执行 npm，直接发布只传输构建产物。')" /></strong><small>{{ t('选择源码构建或直接发布已有文件。') }}</small></span><a-radio-group v-model:value="buildMode"><a-radio-button value="auto">{{ t('自动识别') }}</a-radio-button><a-radio-button value="source">{{ t('构建源码') }}</a-radio-button><a-radio-button value="prebuilt">{{ t('直接发布产物') }}</a-radio-button></a-radio-group></label>
             <label v-if="npmCache"><span><strong>{{ t('依赖缓存') }}<FieldHint :text="t('npm 本地下载缓存')" /></strong><small>{{ npmCache ? t('{0} · {1} 个文件', formatBytes(npmCache.sizeBytes), npmCache.fileCount) : t('正在读取缓存状态') }}</small></span><a-button danger :loading="cacheBusy" @click="clearBuildCache"><DeleteOutlined />{{ t('清理缓存') }}</a-button></label>
           </div>
         </section>
@@ -560,7 +618,7 @@ defineExpose({ busy, phase })
             type="primary"
             size="large"
             :loading="busy || preparing"
-            :disabled="!files.length || (isCreate && (!siteNameValid || !customPortValid))"
+            :disabled="(!useProject && !files.length) || (isCreate && (!siteNameValid || !customPortValid))"
             @click="deploy"
           >{{ isCreate ? t('创建并发布') : t('开始更新') }}</a-button>
         </div>
@@ -624,3 +682,10 @@ defineExpose({ busy, phase })
     </section>
   </section>
 </template>
+
+<style scoped>
+.source-switch p,.project-source small { color:var(--muted);line-height:1.6 }
+.project-source { display:grid;gap:16px;overflow-wrap:anywhere;padding:20px;border-radius:20px;background:var(--surface-soft);border:1px solid var(--rim) }
+.project-source label { display:flex;align-items:center;gap:12px }
+.project-source .ant-select { min-width:150px }
+</style>

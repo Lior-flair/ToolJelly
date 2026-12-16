@@ -1,7 +1,31 @@
 import { computed } from 'vue'
 import { t } from './i18n'
 
+export interface BuildProfile {
+  manager: 'npm' | 'pnpm' | 'yarn'
+  install: 'auto' | 'install' | 'ci'
+  script: string
+  output: string
+  envFile: string
+}
+
+export interface SiteBinding {
+  projectId: number
+  root: string
+  port: number
+  environment: string
+}
+
+export function defaultProfile(): BuildProfile {
+  return { manager:'npm', install:'auto', script:'build', output:'dist', envFile:'' }
+}
+
+export function canPublish(p?: Partial<Project>) {
+  return !!(p?.valid && p.root && (p.kind === 'frontend' || p.frontend))
+}
+
 export interface Project {
+  profiles?: Record<string, BuildProfile>
   id: number
   name: string
   key: string

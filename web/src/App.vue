@@ -271,7 +271,7 @@ onMounted(async () => {
           </section>
           <DeveloperConsole v-else-if="page === 'dev'" ref="developer" :key="selectedServer?.id" :server="selectedServer"
             @connect="openServerManager" @disconnect="disconnect" />
-          <WebsiteManager v-else-if="page === 'sites' && selectedServer" ref="wizard" :key="selectedServer.id" :server="selectedServer" />
+          <WebsiteManager v-else-if="page === 'sites' && selectedServer" ref="wizard" :project="project" :projects="projects" :key="selectedServer.id" :server="selectedServer" />
           <section v-else-if="page==='home'" class="overview">
             <h1>{{ t('工作台') }}</h1>
             <div class="launch">

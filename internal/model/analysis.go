@@ -9,24 +9,25 @@ type Workspace struct {
 }
 
 type AnalysisProject struct {
-	LastUsed          *time.Time `json:"lastUsed"`
-	Root              string     `gorm:"uniqueIndex:idx_project_root,where:root <> '',collate:nocase" json:"root"`
-	Kind              string     `json:"kind"`
-	Frontend          string     `json:"frontend"`
-	Description       string     `json:"description"`
-	Valid             bool       `gorm:"-" json:"valid"`
-	MenuSource        string     `gorm:"type:text" json:"-"`
-	MenuJSON          string     `gorm:"type:text" json:"-"`
-	ID                uint       `gorm:"primaryKey" json:"id"`
-	Name              string     `gorm:"not null" json:"name"`
-	Key               string     `gorm:"not null;uniqueIndex" json:"key"`
-	Stack             string     `gorm:"not null;default:vue" json:"stack"`
-	ScanConfigJSON    string     `gorm:"type:text" json:"scanConfig"`
-	AllowedHostsJSON  string     `gorm:"type:text" json:"allowedHosts"`
-	DefaultTemplateID *uint      `json:"defaultTemplateId"`
-	LastScannedAt     *time.Time `json:"lastScannedAt"`
-	CreatedAt         time.Time  `json:"createdAt"`
-	UpdatedAt         time.Time  `json:"updatedAt"`
+	Profiles          map[string]BuildProfile `gorm:"serializer:json" json:"profiles"`
+	LastUsed          *time.Time              `json:"lastUsed"`
+	Root              string                  `gorm:"uniqueIndex:idx_project_root,where:root <> '',collate:nocase" json:"root"`
+	Kind              string                  `json:"kind"`
+	Frontend          string                  `json:"frontend"`
+	Description       string                  `json:"description"`
+	Valid             bool                    `gorm:"-" json:"valid"`
+	MenuSource        string                  `gorm:"type:text" json:"-"`
+	MenuJSON          string                  `gorm:"type:text" json:"-"`
+	ID                uint                    `gorm:"primaryKey" json:"id"`
+	Name              string                  `gorm:"not null" json:"name"`
+	Key               string                  `gorm:"not null;uniqueIndex" json:"key"`
+	Stack             string                  `gorm:"not null;default:vue" json:"stack"`
+	ScanConfigJSON    string                  `gorm:"type:text" json:"scanConfig"`
+	AllowedHostsJSON  string                  `gorm:"type:text" json:"allowedHosts"`
+	DefaultTemplateID *uint                   `json:"defaultTemplateId"`
+	LastScannedAt     *time.Time              `json:"lastScannedAt"`
+	CreatedAt         time.Time               `json:"createdAt"`
+	UpdatedAt         time.Time               `json:"updatedAt"`
 }
 
 type RouteParseTemplate struct {

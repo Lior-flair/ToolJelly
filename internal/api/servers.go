@@ -154,8 +154,20 @@ func (a *API) updateServer(c *gin.Context) {
 	if retry && !a.loginServer(c, server, input.Password) {
 		return
 	}
-	result := a.DB.Model(&server).Select("Environment", "Note", "Name", "IP", "Port", "Username", "EncryptedPassword").Updates(&server)
-	if result.Error != nil || result.RowsAffected != 1 {
+	saveErr := a.DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&server).Select("Environment", "Note", "Name", "IP", "Port", "Username", "EncryptedPassword").Updates(&server)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		if endpointChanged && tx.Migrator().HasTable(&model.SiteBinding{}) {
+			return tx.Where("server_id = ?", id).Delete(&model.SiteBinding{}).Error
+		}
+		return nil
+	})
+	if saveErr != nil {
 		if retry {
 			a.SSH.Drop(id)
 		}
@@ -178,8 +190,20 @@ func (a *API) deleteServer(c *gin.Context) {
 		return
 	}
 	a.SSH.Drop(id)
-	result := a.DB.Delete(&model.Server{}, id)
-	if result.Error != nil || result.RowsAffected == 0 {
+	err := a.DB.Transaction(func(tx *gorm.DB) error {
+		result := tx.Delete(&model.Server{}, id)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return gorm.ErrRecordNotFound
+		}
+		if tx.Migrator().HasTable(&model.SiteBinding{}) {
+			return tx.Where("server_id = ?", id).Delete(&model.SiteBinding{}).Error
+		}
+		return nil
+	})
+	if err != nil {
 		fail(c, http.StatusNotFound, "server not found")
 		return
 	}

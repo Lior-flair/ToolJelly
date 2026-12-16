@@ -15,10 +15,11 @@ import (
 )
 
 type projectSettings struct {
-	Root        string `json:"root"`
-	Kind        string `json:"kind"`
-	Frontend    string `json:"frontend"`
-	Description string `json:"description"`
+	Profiles    map[string]model.BuildProfile `json:"profiles"`
+	Root        string                        `json:"root"`
+	Kind        string                        `json:"kind"`
+	Frontend    string                        `json:"frontend"`
+	Description string                        `json:"description"`
 }
 
 func projectDir(root, sub string) (string, bool) {
@@ -42,6 +43,10 @@ func projectDir(root, sub string) (string, bool) {
 }
 
 func (a *API) validateSettings(c *gin.Context, input analysisProjectInput, old string) bool {
+	if err := validateProfiles(input.Profiles); err != nil {
+		fail(c, 400, err.Error())
+		return false
+	}
 	if input.Kind == "" && input.Root == "" {
 		return old == ""
 	}
