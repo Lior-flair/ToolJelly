@@ -1,4 +1,10 @@
 {
+  "HTTP 健康检查（可选）": "HTTP health check (optional)",
+  "填写服务器回环地址启用自动回滚。留空仅检查启动状态。": "Enter a server loopback URL for automatic rollback. Leave blank to check startup only.",
+  "观察时长（秒）": "Observation period (seconds)",
+  "首次就绪等待 10 秒，之后每秒检查。非 2xx、进程退出或重启将触发回滚。": "Allow 10 seconds for readiness, then check every second. A non-2xx response, exit or restart triggers rollback.",
+  "已自动恢复": "Automatically restored",
+  "需人工核查": "Verify manually",
   "源码分析": "Code",
   "转文字": "Speech",
   "多语言": "Locale",

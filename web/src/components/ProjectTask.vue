@@ -15,6 +15,8 @@ const entry=ref('.')
 const artifact=ref('')
 const target=ref('')
 const unit=ref('')
+const healthUrl=ref('')
+const healthSeconds=ref(15)
 const agreed=ref(false)
 const busy=ref(false)
 const error=ref('')
@@ -28,6 +30,7 @@ async function start(){
       if(!props.server) return
       await api.post('/servers/'+props.server.id+'/service-release',{
         projectId:props.project.id,artifact:artifact.value,target:target.value,unit:unit.value,
+        healthUrl:healthUrl.value,healthSeconds:healthUrl.value?healthSeconds.value:0,
       },{timeout:600000})
       message.success(t('服务已更新'))
     } else {
@@ -63,6 +66,12 @@ async function start(){
         <a-form-item :label="t('本地产物相对路径')"><a-input v-model:value="artifact" placeholder="target/app.jar"/></a-form-item>
         <a-form-item :label="t('远程文件')"><a-input v-model:value="target" placeholder="/opt/app/app.jar"/></a-form-item>
         <a-form-item label="systemd"><a-input v-model:value="unit" placeholder="app.service"/></a-form-item>
+        <a-form-item :label="t('HTTP 健康检查（可选）')" :extra="t('填写服务器回环地址启用自动回滚。留空仅检查启动状态。')">
+          <a-input v-model:value.trim="healthUrl" allow-clear placeholder="http://127.0.0.1:8080/health"/>
+        </a-form-item>
+        <a-form-item v-if="healthUrl" :label="t('观察时长（秒）')" :extra="t('首次就绪等待 10 秒，之后每秒检查。非 2xx、进程退出或重启将触发回滚。')">
+          <a-input-number v-model:value="healthSeconds" :min="5" :max="120" :precision="0" :placeholder="'15'"/>
+        </a-form-item>
       </template>
       <template v-else>
         <a-form-item :label="t('构建方式')"><a-radio-group v-model:value="engine"><a-radio-button value="go">Go</a-radio-button><a-radio-button value="node">Node.js</a-radio-button></a-radio-group></a-form-item>

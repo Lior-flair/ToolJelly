@@ -15,6 +15,7 @@ import (
 	"zero-devops-shell/internal/nginx"
 
 	"github.com/gin-gonic/gin"
+	"golang.org/x/crypto/ssh"
 )
 
 func (a *API) history(c *gin.Context) {
@@ -71,6 +72,9 @@ func swapScript(r model.Release, source, backup string) string {
 		script += `test -d "$target" && test -d "$source" || exit 1
 `
 	} else {
+		if r.HealthURL != "" {
+			script += healthScript(r)
+		}
 		script += `test -f "$target" && test -s "$source" || exit 1
 `
 	}
@@ -87,10 +91,14 @@ fi
 `
 	if r.Unit != "" {
 		unit := shellQuote(r.Unit)
-		script += "if ! systemctl restart -- " + unit + " || ! systemctl is-active --quiet " + unit + "; then\n" +
-			` mv -T -- "$target" "$backup/failed"
- mv -T -- "$backup/previous" "$target"
- systemctl restart -- ` + unit + "\n exit 1\nfi\n"
+		check := "systemctl is-active --quiet " + unit
+		if r.HealthURL != "" {
+			check = "healthy"
+		}
+		script += "if ! systemctl restart -- " + unit + " || ! " + check + "; then\n" +
+			` mv -T -- "$target" "$backup/failed" || exit 82
+ mv -T -- "$backup/previous" "$target" || exit 82
+ systemctl restart -- ` + unit + " || exit 82\n " + check + " || exit 82\n exit 81\nfi\n"
 	}
 	return script
 }
@@ -102,8 +110,24 @@ func (a *API) replaceTarget(ctx context.Context, r *model.Release, source string
 	if !safeRoot(r.Root) || path.Clean(r.Root) != r.Root || path.Dir(r.Root) == "/" || (r.Unit != "" && (!unitPattern.MatchString(r.Unit) || !serviceFilePattern.MatchString(r.Root))) {
 		return errors.New("invalid deployment parameters")
 	}
+	if r.Unit != "" && !validHealth(r.HealthURL, r.HealthSeconds) {
+		return errors.New("invalid health check")
+	}
 	backup := path.Join(path.Dir(r.Root), ".tooljelly-"+rand.Text())
 	if _, err := a.SSH.Run(r.ServerID, swapScript(*r, source, backup)); err != nil {
+		var remote *ssh.ExitError
+		if r.Unit != "" && errors.As(err, &remote) {
+			switch remote.ExitStatus() {
+			case 80:
+				return errors.New("health check requires curl and systemd InvocationID")
+			case 81:
+				r.Recovery = "restored"
+				return errors.New("service check failed, previous version restored")
+			case 82:
+				r.Recovery = "unverified"
+				return errors.New("service check failed, verify recovery manually")
+			}
+		}
 		return err
 	}
 	r.Snapshot = path.Join(backup, "previous")
@@ -148,6 +172,7 @@ func (a *API) rollback(c *gin.Context) {
 		}
 	}
 	record := model.Release{ServerID: s.ID, Root: prior.Root, Unit: prior.Unit, ProjectID: prior.ProjectID, Port: prior.Port, Environment: prior.Environment, Kind: "rollback"}
+	record.HealthURL, record.HealthSeconds = prior.HealthURL, prior.HealthSeconds
 	if !a.beginRelease(c, &record) {
 		return
 	}
@@ -168,9 +193,18 @@ func (a *API) publishService(c *gin.Context) {
 	var input struct {
 		ProjectID              uint
 		Artifact, Target, Unit string
+		HealthURL              string
+		HealthSeconds          int
 	}
 	if c.ShouldBindJSON(&input) != nil || input.ProjectID == 0 || !unitPattern.MatchString(input.Unit) || !serviceFilePattern.MatchString(input.Target) || !filepath.IsLocal(input.Artifact) || excludedProjectFile(filepath.Base(input.Artifact)) {
 		fail(c, 400, "invalid deployment parameters")
+		return
+	}
+	if input.HealthURL != "" && input.HealthSeconds == 0 {
+		input.HealthSeconds = 15
+	}
+	if !validHealth(input.HealthURL, input.HealthSeconds) {
+		fail(c, 400, "invalid health check")
 		return
 	}
 	var project model.AnalysisProject
@@ -196,6 +230,7 @@ func (a *API) publishService(c *gin.Context) {
 		return
 	}
 	r := model.Release{ServerID: id, ProjectID: project.ID, Kind: "service", Root: input.Target, Unit: input.Unit}
+	r.HealthURL, r.HealthSeconds = input.HealthURL, input.HealthSeconds
 	if !a.beginRelease(c, &r) {
 		return
 	}

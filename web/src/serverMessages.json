@@ -1,4 +1,8 @@
 [
+["invalid health check","请使用 http://127.0.0.1:端口/路径，观察时长为 5 至 120 秒"],
+["health check requires curl and systemd InvocationID","请确认服务器已安装 curl，且当前账号可读取 systemd InvocationID"],
+["service check failed, previous version restored","服务检查失败，已恢复上一版本并通过检查"],
+["service check failed, verify recovery manually","服务检查失败，未能确认恢复成功，请立即核查服务及文件"],
 ["menu window unavailable","无法打开网页登录窗口，请确认 WebView2 可用"],
 ["deployment in progress","正在发布，请稍候"],
 ["snapshot unavailable","找不到可恢复的快照"],
