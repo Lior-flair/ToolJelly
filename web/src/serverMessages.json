@@ -1,4 +1,9 @@
 [
+["invalid container deployment","请检查容器或服务名、镜像、Compose 绝对路径及健康检查配置"],
+["container command interrupted, check Python 3 and service state","容器命令中断，请检查远端 Python 3 和服务运行状态"],
+["容器健康检查失败，已恢复上一版本并通过检查","Container health check failed. Previous version restored and verified."],
+["容器更新失败，已恢复上一版本并通过检查","Container update failed. Previous version restored and verified."],
+["镜像不可用，请检查镜像名称、拉取选项或仓库权限","Image unavailable. Check its name, pull setting and registry permissions."],
 ["invalid health check","请使用 http://127.0.0.1:端口/路径，观察时长为 5 至 120 秒"],
 ["health check requires curl and systemd InvocationID","请确认服务器已安装 curl，且当前账号可读取 systemd InvocationID"],
 ["service check failed, previous version restored","服务检查失败，已恢复上一版本并通过检查"],

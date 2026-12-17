@@ -12,6 +12,12 @@ type Activity struct {
 }
 
 type Release struct {
+	Runtime        string    `json:"runtime"`
+	Image          string    `json:"image"`
+	ImageID        string    `json:"imageId"`
+	PreviousImage  string    `json:"previousImage"`
+	ComposeFile    string    `json:"composeFile"`
+	ComposeProject string    `json:"composeProject"`
 	NginxContainer string    `json:"nginxContainer"`
 	HostRoot       string    `json:"-"`
 	ID             uint      `json:"id"`

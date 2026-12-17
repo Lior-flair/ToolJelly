@@ -24,6 +24,7 @@ const emit = defineEmits<{
 
 const blank = () => ({ nginxMode:'auto', nginxContainer:'', environment:'other', note:'', name: '', ip: '', port: 22, username: 'root', password: '' })
 const form = reactive(blank())
+const editing = ref<Server>()
 const containers=ref<string[]>([])
 const nginxModes=computed(()=>[
   {value:'auto',label:t('自动检测')},{value:'host',label:t('宿主机')},
@@ -39,7 +40,6 @@ watch(()=>[form.nginxMode,editing.value?.id,props.connectedId,props.open] as con
     if(active) containers.value=data
   } catch(e) { if(active) message.warning(messageOf(e)) }
 })
-const editing = ref<Server>()
 const authError = ref('')
 const passwordField = ref<{ focus: () => void }>()
 

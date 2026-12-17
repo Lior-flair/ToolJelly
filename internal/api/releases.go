@@ -173,6 +173,10 @@ func (a *API) rollback(c *gin.Context) {
 		fail(c, 409, "website changed")
 		return
 	}
+	if prior.Runtime == "docker" || prior.Runtime == "compose" {
+		a.rollbackContainer(c, prior)
+		return
+	}
 	if prior.Unit == "" {
 		rt := a.runtimeFor(s.ID)
 		mapped, _, mapErr := rt.siteRoot(prior.Root)
@@ -198,7 +202,7 @@ func (a *API) rollback(c *gin.Context) {
 			return
 		}
 	}
-	record := model.Release{NginxContainer: prior.NginxContainer, HostRoot: prior.HostRoot, ServerID: s.ID, Root: prior.Root, Unit: prior.Unit, ProjectID: prior.ProjectID, Port: prior.Port, Environment: prior.Environment, Kind: "rollback"}
+	record := model.Release{Runtime: prior.Runtime, NginxContainer: prior.NginxContainer, HostRoot: prior.HostRoot, ServerID: s.ID, Root: prior.Root, Unit: prior.Unit, ProjectID: prior.ProjectID, Port: prior.Port, Environment: prior.Environment, Kind: "rollback"}
 	record.HealthURL, record.HealthSeconds = prior.HealthURL, prior.HealthSeconds
 	if !a.beginRelease(c, &record) {
 		return
@@ -218,12 +222,35 @@ func (a *API) publishService(c *gin.Context) {
 		return
 	}
 	var input struct {
-		ProjectID              uint
-		Artifact, Target, Unit string
-		HealthURL              string
-		HealthSeconds          int
+		ProjectID                                                       uint
+		Artifact, Target, Unit                                          string
+		Runtime, Image, Container, ComposeFile, ComposeProject, Service string
+		Pull                                                            bool
+		HealthURL                                                       string
+		HealthSeconds                                                   int
 	}
-	if c.ShouldBindJSON(&input) != nil || input.ProjectID == 0 || !unitPattern.MatchString(input.Unit) || !serviceFilePattern.MatchString(input.Target) || !filepath.IsLocal(input.Artifact) || excludedProjectFile(filepath.Base(input.Artifact)) {
+	if c.ShouldBindJSON(&input) != nil || input.ProjectID == 0 {
+		fail(c, 400, "invalid deployment parameters")
+		return
+	}
+	if input.Runtime == "docker" || input.Runtime == "compose" {
+		target := input.Container
+		if input.Runtime == "compose" {
+			target = input.Service
+		}
+		r := model.Release{ServerID: id, ProjectID: input.ProjectID, Kind: "service", Runtime: input.Runtime, Root: target, Image: input.Image, ComposeFile: input.ComposeFile, ComposeProject: input.ComposeProject, HealthURL: input.HealthURL, HealthSeconds: input.HealthSeconds}
+		if r.HealthSeconds == 0 {
+			r.HealthSeconds = 15
+		}
+		var project model.AnalysisProject
+		if !validContainerRelease(r) || a.DB.First(&project, input.ProjectID).Error != nil || project.Kind != "backend" {
+			fail(c, 400, "invalid container deployment")
+			return
+		}
+		a.releaseContainer(c, &r, input.Pull)
+		return
+	}
+	if (input.Runtime != "" && input.Runtime != "systemd") || !unitPattern.MatchString(input.Unit) || !serviceFilePattern.MatchString(input.Target) || !filepath.IsLocal(input.Artifact) || excludedProjectFile(filepath.Base(input.Artifact)) {
 		fail(c, 400, "invalid deployment parameters")
 		return
 	}
@@ -256,7 +283,7 @@ func (a *API) publishService(c *gin.Context) {
 		fail(c, 400, "invalid build output path")
 		return
 	}
-	r := model.Release{ServerID: id, ProjectID: project.ID, Kind: "service", Root: input.Target, Unit: input.Unit}
+	r := model.Release{Runtime: "systemd", ServerID: id, ProjectID: project.ID, Kind: "service", Root: input.Target, Unit: input.Unit}
 	r.HealthURL, r.HealthSeconds = input.HealthURL, input.HealthSeconds
 	if !a.beginRelease(c, &r) {
 		return

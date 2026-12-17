@@ -8,7 +8,7 @@ import { environments, type Project } from '../resources'
 import type { Server } from '../types'
 
 type Activity = { id:number; page:string; action:string; status:number; kind:string; createdAt:string }
-type Release = { nginxContainer?:string; id:number; serverId:number; projectId:number; host:string; root:string; port:number; unit:string; environment:string; kind:string; status:string; restorable:boolean; createdAt:string; healthUrl:string; healthSeconds:number; recovery:string }
+type Release = { runtime?:string; image?:string; imageId?:string; previousImage?:string; composeFile?:string; composeProject?:string; nginxContainer?:string; id:number; serverId:number; projectId:number; host:string; root:string; port:number; unit:string; environment:string; kind:string; status:string; restorable:boolean; createdAt:string; healthUrl:string; healthSeconds:number; recovery:string }
 const props=defineProps<{pages:readonly {key:string;title:string}[];server?:Server;projects:Project[]}>()
 const emit=defineEmits<{busy:[value:boolean]}>()
 const tab=ref('ui')
@@ -22,7 +22,7 @@ function pageName(key:string){return props.pages.find(p=>p.key===key)?.title||ke
 function name(id:number){return props.projects.find(p=>p.id===id)?.name|| (id?'#'+id:t('手动上传'))}
 function matches(text:string){return text.toLowerCase().includes(search.value.trim().toLowerCase())}
 const actions=computed(()=>events.value.filter(e=>e.kind===tab.value&&matches(pageName(e.page)+' '+t(e.action)+' '+e.status)))
-const history=computed(()=>releases.value.filter(r=>matches([name(r.projectId),r.host,r.root,r.unit,labels.value[r.kind],environments.value[r.environment]].join(' '))))
+const history=computed(()=>releases.value.filter(r=>matches([name(r.projectId),r.host,r.root,r.unit,r.runtime,r.image,r.composeFile,labels.value[r.kind],environments.value[r.environment]].join(' '))))
 const count=computed(()=>tab.value==='history'?history.value.length:actions.value.length)
 watch([tab,search],()=>{limit.value=60})
 async function refresh(){
@@ -38,7 +38,7 @@ onMounted(refresh)
 function restore(row:Release){
   Modal.confirm({
     title:t('恢复到此次发布前？'),
-    content:[row.host,row.root,row.unit||row.port,new Date(row.createdAt).toLocaleString(),row.unit?t('将替换服务文件并重启服务。'):t('将替换网站目录，保留当前版本。')].join(' · '),
+    content:[row.host,row.root,row.previousImage||row.unit||row.port,new Date(row.createdAt).toLocaleString(),row.image?t('将使用旧镜像重建服务，数据卷保持不变。'):row.unit?t('将替换服务文件并重启服务。'):t('将替换网站目录，保留当前版本。')].join(' · '),
     okText:t('回滚'),okType:'danger',cancelText:t('取消'),
     async onOk(){
       emit('busy',true)
@@ -60,7 +60,7 @@ function restore(row:Release){
       <a-input v-model:value="search" allow-clear :placeholder="t('搜索记录')"/>
       <a-button shape="circle" :loading="loading" :title="t('刷新')" @click="refresh"><ReloadOutlined/></a-button>
     </div>
-    <p class="hint">{{ tab==='history'?t('连接对应服务器可恢复更新前的文件。快照保存在远程目标的同级目录。'):t('本机保留最近约 5000 条记录，不记录表单内容。') }}</p>
+    <p class="hint">{{ tab==='history'?t('文件快照保存在目标同级目录，容器回滚依赖服务器上的旧镜像。'):t('本机保留最近约 5000 条记录，不记录表单内容。') }}</p>
     <div class="res-scroll">
       <table v-if="tab!=='history'">
         <thead><tr><th>{{ t('时间') }}</th><th>{{ t('来源') }}</th><th>{{ t('操作') }}</th><th>{{ t('状态') }}</th></tr></thead>
@@ -74,7 +74,12 @@ function restore(row:Release){
         <tbody><tr v-for="r in history.slice(0,limit)" :key="r.id">
           <td>{{ new Date(r.createdAt).toLocaleString() }}<small>{{ labels[r.kind] }}</small></td>
           <td>{{ name(r.projectId) }}<small>{{ environments[r.environment] }}</small></td>
-          <td>{{ r.host }}<small v-if="r.nginxContainer">Docker · {{ r.nginxContainer }}</small><small>{{ r.root }} · {{ r.unit||r.port }}</small><small v-if="r.healthUrl">{{ r.healthUrl }} · {{ r.healthSeconds }}s</small></td>
+          <td>{{ r.host }}<small v-if="r.nginxContainer">Docker · {{ r.nginxContainer }}</small><template v-if="r.image">
+            <small>{{ r.runtime==='compose'?'Docker Compose':'Docker' }} · {{ r.root }}</small>
+            <small v-if="r.composeFile">{{ r.composeProject }} {{ r.composeFile }}</small>
+            <small :title="r.imageId">{{ r.image }}</small>
+            <small v-if="r.previousImage" :title="r.previousImage">{{ t('旧镜像') }} · {{ r.previousImage.slice(7,19) }}</small>
+          </template><small v-else>{{ r.root }} · {{ r.unit||r.port }}</small><small v-if="r.healthUrl">{{ r.healthUrl }} · {{ r.healthSeconds }}s</small></td>
           <td :class="{invalid:r.status==='failed'}">{{ labels[r.status] }}<small v-if="r.recovery">{{ r.recovery==='restored'?t('已自动恢复'):t('需人工核查') }}</small></td>
           <td><a-button v-if="r.restorable" :disabled="server?.id!==r.serverId" @click="restore(r)">{{ t('回滚') }}</a-button><span v-else>—</span></td>
         </tr></tbody>
