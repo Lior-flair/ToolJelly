@@ -61,7 +61,7 @@ const action = shallowRef<{ mode: 'create' | 'replace'; site?: NginxBlock }>()
 const title = computed(() => !action.value ? undefined : action.value.mode === 'replace' ? t('更新网站') : action.value.site ? t('基于此网站新建') : t('新建网站'))
 defineExpose({ busy, title, close })
 let listScroll = 0
-const url = (site: NginxBlock) => siteURL(props.server, site.listenPort, site.raw)
+const url = (site: NginxBlock) => siteURL(props.server, site.hostPort ?? site.listenPort, site.raw)
 const filtered = computed(() => sites.value.filter(site =>
   [siteNameOf(site), site.rootPath, linkLabel(site), url(site), site.listenPort].join(' ').toLowerCase().includes(query.value.trim().toLowerCase())
 ))
@@ -172,7 +172,7 @@ async function copy(site: NginxBlock) {
             <tr v-for="site in filtered" :key="site.file + ':' + site.index" :class="{ active: selected === site }" @click="toggle(site)">
               <td><span class="mobile-label">{{ columns[0][0] }}<FieldHint :text="columns[0][1]" /></span><button class="choose" :disabled="!site.rootPath || site.listenPort <= 0" :aria-pressed="selected === site">
                 <i></i><GlobalOutlined />{{ siteNameOf(site) }}
-              </button><small v-if="binding(site)" class="site-project">{{ linkLabel(site) }}</small></td>
+              </button><small v-if="site.container" class="site-project">Docker · {{ site.container }}{{ site.readOnly ? ' · '+t('仅查看') : '' }}</small><small v-if="binding(site)" class="site-project">{{ linkLabel(site) }}</small></td>
               <td v-for="(value,i) in [url(site) || t('未配置'), site.listenPort || '—', site.rootPath || t('无网站目录，仅可查看')]" :key="i">
                 <span class="mobile-label">{{ columns[i+1][0] }}<FieldHint :text="columns[i+1][1]" /></span>
                 {{ value }}
@@ -192,7 +192,7 @@ async function copy(site: NginxBlock) {
           <a-button @click="editLink">{{ t('项目关联') }}</a-button>
           <a-button type="text" @click="selected = undefined">{{ t('取消选择') }}</a-button>
           <a-button @click="open('create', selected)">{{ t('基于此网站新建') }}</a-button>
-          <a-button type="primary" @click="open('replace', selected)">{{ t('更新网站') }}</a-button>
+          <a-button type="primary" :disabled="selected.readOnly" @click="open('replace', selected)">{{ t('更新网站') }}</a-button>
         </template>
       </footer>
     </div>

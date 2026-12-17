@@ -57,8 +57,21 @@ for p in paths:
   result["projectTitle"]=html.unescape(m.group(1)).strip(); result["titlePath"]=p
   break
 print(json.dumps(result))`
+	rt := a.runtimeFor(id)
 	for index := range blocks {
-		candidates := nginx.HTMLCandidates(blocks[index])
+		b := &blocks[index]
+		b.Container = rt.name
+		b.HostPort = rt.port(b.ListenPort)
+		_, _, err := rt.siteRoot(b.RootPath)
+		b.ReadOnly = err != nil
+		originals := map[string]string{}
+		var candidates []string
+		for _, p := range nginx.HTMLCandidates(*b) {
+			if host, e := rt.mapped(p, false); e == nil {
+				candidates = append(candidates, host)
+				originals[host] = p
+			}
+		}
 		if len(candidates) == 0 {
 			continue
 		}
@@ -76,7 +89,7 @@ print(json.dumps(result))`
 		if json.Unmarshal(output, &result) == nil {
 			blocks[index].HTMLProject = result.HTMLProject
 			blocks[index].ProjectTitle = result.ProjectTitle
-			blocks[index].TitlePath = result.TitlePath
+			blocks[index].TitlePath = originals[result.TitlePath]
 		}
 	}
 }
@@ -91,11 +104,16 @@ func (a *API) listNginxFiles(c *gin.Context) {
 		fail(c, http.StatusBadGateway, err.Error())
 		return
 	}
+	rt := a.runtimeFor(id)
+	for i := range files {
+		_, e := rt.mapped(files[i].Path, true)
+		files[i].ReadOnly = e != nil
+	}
 	c.JSON(http.StatusOK, files)
 }
 
 func (a *API) scanNginx(id uint) ([]nginx.ConfigFile, error) {
-	dump, err := a.SSH.Run(id, nginxScanCommand)
+	dump, err := a.runNginx(id, "-T")
 	files := nginx.ParseDump(string(dump))
 	if err != nil && len(files) == 0 {
 		return nil, fmt.Errorf("could not expand Nginx configuration: %v", err)
@@ -185,7 +203,7 @@ func (a *API) checkNginx(c *gin.Context) {
 	if !ok {
 		return
 	}
-	output, err := a.SSH.Run(id, "nginx -t 2>&1")
+	output, err := a.runNginx(id, "-t")
 	text := strings.TrimSpace(string(output))
 	success := nginxTestSucceeded(text, err)
 	if !success {
@@ -238,7 +256,7 @@ func (a *API) reloadNginx(c *gin.Context) {
 		fail(c, http.StatusConflict, "configuration changed after the last check; check again")
 		return
 	}
-	output, err := a.SSH.Run(id, "nginx -s reload 2>&1")
+	output, err := a.runNginx(id, "-s reload")
 	text := strings.TrimSpace(string(output))
 	if err != nil {
 		c.AbortWithStatusJSON(http.StatusBadGateway, gin.H{"error": "Nginx reload failed", "output": text})
@@ -296,6 +314,15 @@ func (a *API) updateProjectTitle(c *gin.Context) {
 		fail(c, http.StatusConflict, "the HTML entry file no longer belongs to this Nginx service")
 		return
 	}
+	input.TitlePath, err = a.runtimeFor(id).mapped(input.TitlePath, true)
+	if err != nil {
+		fail(c, 409, err.Error())
+		return
+	}
+	if e := a.checkWrite(id, input.TitlePath); e != nil {
+		fail(c, 409, e.Error())
+		return
+	}
 	payload, _ := json.Marshal(input)
 	encoded := base64.StdEncoding.EncodeToString(payload)
 	const replaceTitle = `import base64,html,json,os,re,sys,tempfile
@@ -331,6 +358,21 @@ func (a *API) updateRoot(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid file or root path")
 		return
 	}
+	rt := a.runtimeFor(id)
+	mapped, err := rt.mapped(input.File, true)
+	if err != nil {
+		fail(c, 409, err.Error())
+		return
+	}
+	if _, err = rt.mapped(input.NewRoot, false); err != nil {
+		fail(c, 409, err.Error())
+		return
+	}
+	if e := a.checkWrite(id, mapped); e != nil {
+		fail(c, 409, e.Error())
+		return
+	}
+	input.File = mapped
 	payload, _ := json.Marshal(map[string]any{"file": input.File, "index": input.Index, "old": input.OldRoot, "new": input.NewRoot})
 	backup := fmt.Sprintf("/tmp/zero-devops-root-%d-%d.backup", id, time.Now().UnixNano())
 	script := `cp -- ` + shellQuote(input.File) + " " + shellQuote(backup) + ` && python3 -c ` + shellQuote(`import json,re,sys
@@ -505,6 +547,14 @@ func (a *API) saveNginxFile(c *gin.Context) {
 }
 
 func (a *API) replaceNginxFile(id uint, filePath string, content string) error {
+	mapped, e := a.runtimeFor(id).mapped(filePath, true)
+	if e != nil {
+		return e
+	}
+	if e := a.checkWrite(id, mapped); e != nil {
+		return e
+	}
+	filePath = mapped
 	temp := fmt.Sprintf("/tmp/zero-devops-nginx-%d-%d.conf", id, time.Now().UnixNano())
 	if err := a.SSH.Upload(id, temp, strings.NewReader(content)); err != nil {
 		return fmt.Errorf("could not upload configuration draft: %w", err)
@@ -520,12 +570,12 @@ func (a *API) replaceNginxFile(id uint, filePath string, content string) error {
 }
 
 func (a *API) validateAndReload(id uint) (string, string, error) {
-	testRaw, testErr := a.SSH.Run(id, "nginx -t 2>&1")
+	testRaw, testErr := a.runNginx(id, "-t")
 	testOutput := strings.TrimSpace(string(testRaw))
 	if !nginxTestSucceeded(testOutput, testErr) {
 		return testOutput, "", fmt.Errorf("Nginx validation failed; reload was blocked")
 	}
-	reloadRaw, reloadErr := a.SSH.Run(id, "nginx -s reload 2>&1")
+	reloadRaw, reloadErr := a.runNginx(id, "-s reload")
 	reloadOutput := strings.TrimSpace(string(reloadRaw))
 	if reloadErr != nil {
 		return testOutput, reloadOutput, fmt.Errorf("configuration is valid but Nginx reload failed")

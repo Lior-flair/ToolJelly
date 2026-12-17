@@ -69,6 +69,7 @@ const visibleFiles = computed(() => files.value.filter(file => file.path.toLower
 const selectedService = computed(() => services.value.find(service => serviceKey(service) === selectedServiceKey.value))
 const selectedFile = computed(() => files.value.find(file => file.path === selectedFilePath.value))
 const serverDirty = computed(() => !!selectedService.value && serverDraft.value !== serverOriginal.value)
+const configReadOnly=computed(()=>files.value.some(file=>file.path===selectedService.value?.file && file.readOnly))
 const fileDirty = computed(() => !!selectedFile.value && fileDraft.value !== fileOriginal.value)
 const proxiesDirty = computed(() => proxyDrafts.value.some(proxyDirty))
 const hasAnyDirty = computed(() => serverDirty.value || fileDirty.value || proxiesDirty.value)
@@ -411,7 +412,7 @@ defineExpose({ dirty: hasAnyDirty, pending })
           <main v-if="selectedService" class="server-detail">
             <header class="server-detail-header">
               <div><span class="detail-icon"><ApiOutlined /></span><span><small>{{ t('当前网站') }}</small><strong>{{ serviceName(selectedService) }}</strong></span></div>
-              <div class="server-badges"><span>{{ t('端口') }} {{ selectedService.listenPort }}</span><span :class="{ active: proxyDrafts.length }">{{ proxyDrafts.length }} {{ t('条代理') }}</span></div>
+              <div class="server-badges"><span v-if="selectedService.container">Docker · {{ selectedService.container }}</span><span v-if="configReadOnly">{{ t('仅查看') }}</span><span>{{ t('端口') }} {{ selectedService.listenPort }}</span><span :class="{ active: proxyDrafts.length }">{{ proxyDrafts.length }} {{ t('条代理') }}</span></div>
             </header>
             <dl class="server-metadata"><div><dt>{{ t('配置文件') }}</dt><dd>{{ selectedService.file }}</dd></div><div><dt>{{ t('网站目录') }}<FieldHint text="Nginx root" /></dt><dd>{{ selectedService.rootPath || t('未配置') }}</dd></div><div><dt>{{ t('网站序号') }}<FieldHint :text="t('Server 配置块索引')" /></dt><dd>#{{ selectedService.index }}</dd></div></dl>
 
@@ -419,7 +420,7 @@ defineExpose({ dirty: hasAnyDirty, pending })
               <header class="section-toolbar"><div><strong>{{ t('代理规则') }}</strong><small>{{ t('设置路径与目标地址，按需展开完整配置') }}</small></div><a-button @click="addProxy"><PlusOutlined />{{ t('新增代理') }}</a-button></header>
               <div v-if="proxyDrafts.length" class="proxy-list">
                 <article v-for="(proxy, index) in proxyDrafts" :key="proxy.key" class="proxy-card">
-                  <header><strong>{{ t('代理') }} {{ index + 1 }}</strong><span v-if="proxyDirty(proxy)" class="unsaved-label">{{ t('有修改') }}</span><a-button size="small" :disabled="!proxyDirty(proxy) || savingProxyKey === proxy.key" @click="resetProxy(proxy)"><UndoOutlined />{{ proxy.isNew ? t('移除') : t('重置') }}</a-button><a-button type="primary" size="small" :disabled="!proxyValid(proxy) || !proxyDirty(proxy) || serverDirty || fileDirty" :loading="savingProxyKey === proxy.key" @click="saveProxy(proxy)"><SaveOutlined />{{ t('保存') }}</a-button></header>
+                  <header><strong>{{ t('代理') }} {{ index + 1 }}</strong><span v-if="proxyDirty(proxy)" class="unsaved-label">{{ t('有修改') }}</span><a-button size="small" :disabled="!proxyDirty(proxy) || savingProxyKey === proxy.key" @click="resetProxy(proxy)"><UndoOutlined />{{ proxy.isNew ? t('移除') : t('重置') }}</a-button><a-button type="primary" size="small" :disabled="configReadOnly || !proxyValid(proxy) || !proxyDirty(proxy) || serverDirty || fileDirty" :loading="savingProxyKey === proxy.key" @click="saveProxy(proxy)"><SaveOutlined />{{ t('保存') }}</a-button></header>
                   <div class="proxy-fields"><label><span>{{ t('匹配路径') }}<FieldHint text="Nginx location" /></span><a-input :value="proxy.location" @update:value="updateProxyLocation(proxy, $event)" /></label><label><span>{{ t('代理目标') }}<FieldHint text="Nginx proxy_pass" /></span><a-input :value="proxy.upstream" @update:value="updateProxyTarget(proxy, $event)" /></label></div>
                   <details class="proxy-code"><summary>{{ t('完整配置') }}</summary><NginxCodeEditor :model-value="proxy.content" :aria-label="t('代理 {0} 完整配置', index + 1)" min-height="180px" @update:model-value="value => updateProxyContent(proxy, value)" /></details>
                 </article>
@@ -428,7 +429,7 @@ defineExpose({ dirty: hasAnyDirty, pending })
             </section>
 
             <section v-else class="server-editor-section">
-              <header class="section-toolbar"><div><strong>{{ t('网站配置') }}<FieldHint :text="t('当前 Nginx server 配置块')" /></strong><small>{{ t('保存后请检查并重载配置') }}</small></div><span v-if="serverDirty" class="unsaved-label">{{ t('有修改') }}</span><a-button :disabled="!serverDirty || savingServer" @click="serverDraft = serverOriginal"><UndoOutlined />{{ t('重置') }}</a-button><a-button type="primary" :disabled="!serverDirty || proxiesDirty || fileDirty" :loading="savingServer" @click="saveServer"><SaveOutlined />{{ t('保存') }}</a-button></header>
+              <header class="section-toolbar"><div><strong>{{ t('网站配置') }}<FieldHint :text="t('当前 Nginx server 配置块')" /></strong><small>{{ t('保存后请检查并重载配置') }}</small></div><span v-if="serverDirty" class="unsaved-label">{{ t('有修改') }}</span><a-button :disabled="!serverDirty || savingServer" @click="serverDraft = serverOriginal"><UndoOutlined />{{ t('重置') }}</a-button><a-button type="primary" :disabled="configReadOnly || !serverDirty || proxiesDirty || fileDirty" :loading="savingServer" @click="saveServer"><SaveOutlined />{{ t('保存') }}</a-button></header>
               <NginxCodeEditor v-model="serverDraft" :aria-label="t('当前 server 完整配置')" min-height="440px" />
             </section>
           </main>
@@ -440,7 +441,7 @@ defineExpose({ dirty: hasAnyDirty, pending })
             <a-empty v-if="!visibleFiles.length" :description="t('没有匹配的配置文件')" />
           </aside>
           <main v-if="selectedFile" class="source-editor">
-            <header class="source-toolbar"><div><small>{{ t('当前配置文件') }}</small><strong :title="selectedFile.path">{{ selectedFile.path }}</strong></div><span v-if="fileDirty" class="unsaved-label">{{ t('有修改') }}</span><a-button :disabled="!fileDirty || savingFile" @click="fileDraft = fileOriginal"><UndoOutlined />{{ t('重置') }}</a-button><a-button type="primary" :disabled="!fileDirty || serverDirty || proxiesDirty" :loading="savingFile" @click="saveFile"><SaveOutlined />{{ t('保存') }}</a-button></header>
+            <header class="source-toolbar"><div><small>{{ t('当前配置文件') }}</small><strong :title="selectedFile.path">{{ selectedFile.path }}{{ selectedFile.readOnly ? ' · '+t('仅查看') : '' }}</strong></div><span v-if="fileDirty" class="unsaved-label">{{ t('有修改') }}</span><a-button :disabled="!fileDirty || savingFile" @click="fileDraft = fileOriginal"><UndoOutlined />{{ t('重置') }}</a-button><a-button type="primary" :disabled="selectedFile.readOnly || !fileDirty || serverDirty || proxiesDirty" :loading="savingFile" @click="saveFile"><SaveOutlined />{{ t('保存') }}</a-button></header>
             <NginxCodeEditor v-model="fileDraft" :aria-label="t('Nginx 配置文件源码')" min-height="min(600px, 58vh)" />
           </main>
         </div>

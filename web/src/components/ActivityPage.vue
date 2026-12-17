@@ -8,7 +8,7 @@ import { environments, type Project } from '../resources'
 import type { Server } from '../types'
 
 type Activity = { id:number; page:string; action:string; status:number; kind:string; createdAt:string }
-type Release = { id:number; serverId:number; projectId:number; host:string; root:string; port:number; unit:string; environment:string; kind:string; status:string; restorable:boolean; createdAt:string; healthUrl:string; healthSeconds:number; recovery:string }
+type Release = { nginxContainer?:string; id:number; serverId:number; projectId:number; host:string; root:string; port:number; unit:string; environment:string; kind:string; status:string; restorable:boolean; createdAt:string; healthUrl:string; healthSeconds:number; recovery:string }
 const props=defineProps<{pages:readonly {key:string;title:string}[];server?:Server;projects:Project[]}>()
 const emit=defineEmits<{busy:[value:boolean]}>()
 const tab=ref('ui')
@@ -74,7 +74,7 @@ function restore(row:Release){
         <tbody><tr v-for="r in history.slice(0,limit)" :key="r.id">
           <td>{{ new Date(r.createdAt).toLocaleString() }}<small>{{ labels[r.kind] }}</small></td>
           <td>{{ name(r.projectId) }}<small>{{ environments[r.environment] }}</small></td>
-          <td>{{ r.host }}<small>{{ r.root }} · {{ r.unit||r.port }}</small><small v-if="r.healthUrl">{{ r.healthUrl }} · {{ r.healthSeconds }}s</small></td>
+          <td>{{ r.host }}<small v-if="r.nginxContainer">Docker · {{ r.nginxContainer }}</small><small>{{ r.root }} · {{ r.unit||r.port }}</small><small v-if="r.healthUrl">{{ r.healthUrl }} · {{ r.healthSeconds }}s</small></td>
           <td :class="{invalid:r.status==='failed'}">{{ labels[r.status] }}<small v-if="r.recovery">{{ r.recovery==='restored'?t('已自动恢复'):t('需人工核查') }}</small></td>
           <td><a-button v-if="r.restorable" :disabled="server?.id!==r.serverId" @click="restore(r)">{{ t('回滚') }}</a-button><span v-else>—</span></td>
         </tr></tbody>

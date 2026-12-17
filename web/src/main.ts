@@ -1,5 +1,6 @@
 import { createApp } from 'vue'
 import {
+  AutoComplete,
   Alert,
   Button,
   Checkbox,
@@ -33,6 +34,7 @@ import './phase3.css'
 const app = createApp(App)
 
 ;[
+  AutoComplete,
   Alert,
   Button,
   Checkbox,

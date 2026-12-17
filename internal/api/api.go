@@ -21,6 +21,7 @@ import (
 )
 
 type API struct {
+	nginxSessions    sync.Map
 	releaseMu        sync.Mutex
 	pickMu           sync.Mutex
 	pickedRoot       string
@@ -87,15 +88,16 @@ func (a *API) Router() *gin.Engine {
 	api.DELETE("/servers/:id", a.exclusiveRelease, a.deleteServer)
 	api.POST("/servers/:id/connect", a.exclusiveRelease, a.connectServer)
 	api.DELETE("/servers/:id/connect", a.exclusiveRelease, a.disconnectServer)
+	api.GET("/servers/:id/nginx/containers", localTool, a.listContainers)
 	api.GET("/servers/:id/nginx", a.listNginx)
 	api.GET("/servers/:id/nginx/files", localTool, a.listNginxFiles)
-	api.PUT("/servers/:id/nginx/title", a.updateProjectTitle)
-	api.PUT("/servers/:id/nginx/root", a.updateRoot)
-	api.PUT("/servers/:id/nginx/files", localTool, a.saveNginxFile)
-	api.PUT("/servers/:id/nginx/server", localTool, a.saveNginxServerBlock)
-	api.PUT("/servers/:id/nginx/proxy", localTool, a.updateProxyLocation)
-	api.POST("/servers/:id/nginx/check", localTool, a.checkNginx)
-	api.POST("/servers/:id/nginx/reload", localTool, a.reloadNginx)
+	api.PUT("/servers/:id/nginx/title", a.exclusiveRelease, a.updateProjectTitle)
+	api.PUT("/servers/:id/nginx/root", a.exclusiveRelease, a.updateRoot)
+	api.PUT("/servers/:id/nginx/files", localTool, a.exclusiveRelease, a.saveNginxFile)
+	api.PUT("/servers/:id/nginx/server", a.exclusiveRelease, localTool, a.saveNginxServerBlock)
+	api.PUT("/servers/:id/nginx/proxy", a.exclusiveRelease, localTool, a.updateProxyLocation)
+	api.POST("/servers/:id/nginx/check", a.exclusiveRelease, localTool, a.checkNginx)
+	api.POST("/servers/:id/nginx/reload", a.exclusiveRelease, localTool, a.reloadNginx)
 	api.POST("/servers/:id/deploy/validate", a.validateDeployment)
 	api.POST("/servers/:id/deploy/suggest", a.suggestDeployment)
 	api.POST("/servers/:id/deploy/uploads", a.startUpload)

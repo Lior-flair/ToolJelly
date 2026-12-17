@@ -1,4 +1,6 @@
 export interface Server {
+  nginxMode?: string
+  nginxContainer?: string
   connected?: boolean
   environment: string
   note: string
@@ -12,6 +14,9 @@ export interface Server {
 }
 
 export interface NginxBlock {
+  hostPort?: number
+  container?: string
+  readOnly?: boolean
   file: string
   index: number
   listenPort: number
@@ -33,6 +38,7 @@ export interface ProxyLocation {
 }
 
 export interface NginxConfigFile {
+  readOnly?: boolean
   path: string
   content: string
 }

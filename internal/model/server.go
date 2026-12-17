@@ -3,6 +3,8 @@ package model
 import "time"
 
 type Server struct {
+	NginxMode         string     `json:"nginxMode"`
+	NginxContainer    string     `json:"nginxContainer"`
 	Environment       string     `json:"environment"`
 	Note              string     `json:"note"`
 	LastConnected     *time.Time `json:"lastConnected"`
@@ -17,17 +19,19 @@ type Server struct {
 }
 
 type ServerView struct {
-	Connected     bool       `json:"connected"`
-	Environment   string     `json:"environment"`
-	Note          string     `json:"note"`
-	LastConnected *time.Time `json:"lastConnected"`
-	ID            uint       `json:"id"`
-	Name          string     `json:"name"`
-	IP            string     `json:"ip"`
-	Port          int        `json:"port"`
-	Username      string     `json:"username"`
-	CreatedAt     time.Time  `json:"createdAt"`
-	UpdatedAt     time.Time  `json:"updatedAt"`
+	NginxMode      string     `json:"nginxMode"`
+	NginxContainer string     `json:"nginxContainer"`
+	Connected      bool       `json:"connected"`
+	Environment    string     `json:"environment"`
+	Note           string     `json:"note"`
+	LastConnected  *time.Time `json:"lastConnected"`
+	ID             uint       `json:"id"`
+	Name           string     `json:"name"`
+	IP             string     `json:"ip"`
+	Port           int        `json:"port"`
+	Username       string     `json:"username"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	UpdatedAt      time.Time  `json:"updatedAt"`
 }
 
 type NginxService struct {
@@ -44,5 +48,5 @@ type NginxService struct {
 }
 
 func (s Server) View() ServerView {
-	return ServerView{Environment: s.Environment, Note: s.Note, LastConnected: s.LastConnected, ID: s.ID, Name: s.Name, IP: s.IP, Port: s.Port, Username: s.Username, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
+	return ServerView{NginxMode: s.NginxMode, NginxContainer: s.NginxContainer, Environment: s.Environment, Note: s.Note, LastConnected: s.LastConnected, ID: s.ID, Name: s.Name, IP: s.IP, Port: s.Port, Username: s.Username, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
 }

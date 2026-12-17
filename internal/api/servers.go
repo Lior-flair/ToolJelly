@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"zero-devops-shell/internal/model"
+	"zero-devops-shell/internal/nginx"
 	"zero-devops-shell/internal/sshmanager"
 
 	"github.com/gin-gonic/gin"
@@ -18,13 +19,15 @@ import (
 )
 
 type serverInput struct {
-	Environment string `json:"environment"`
-	Note        string `json:"note"`
-	Name        string `json:"name"`
-	IP          string `json:"ip" binding:"required"`
-	Port        int    `json:"port" binding:"required,min=1,max=65535"`
-	Username    string `json:"username" binding:"required"`
-	Password    string `json:"password"`
+	NginxMode      string `json:"nginxMode"`
+	NginxContainer string `json:"nginxContainer"`
+	Environment    string `json:"environment"`
+	Note           string `json:"note"`
+	Name           string `json:"name"`
+	IP             string `json:"ip" binding:"required"`
+	Port           int    `json:"port" binding:"required,min=1,max=65535"`
+	Username       string `json:"username" binding:"required"`
+	Password       string `json:"password"`
 }
 
 var hostnameLabelRE = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
@@ -89,7 +92,7 @@ func (a *API) listServers(c *gin.Context) {
 
 func (a *API) createServer(c *gin.Context) {
 	var input serverInput
-	if err := c.ShouldBindJSON(&input); err != nil || input.Password == "" || strings.TrimSpace(input.Username) == "" {
+	if err := c.ShouldBindJSON(&input); err != nil || !validRuntime(input.NginxMode, input.NginxContainer) || input.Password == "" || strings.TrimSpace(input.Username) == "" {
 		fail(c, http.StatusBadRequest, "valid server address, port, username and password are required")
 		return
 	}
@@ -103,7 +106,7 @@ func (a *API) createServer(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "could not protect password")
 		return
 	}
-	server := model.Server{Environment: input.Environment, Note: input.Note, Name: strings.TrimSpace(input.Name), IP: address, Port: input.Port, Username: strings.TrimSpace(input.Username), EncryptedPassword: encrypted}
+	server := model.Server{NginxMode: input.NginxMode, NginxContainer: input.NginxContainer, Environment: input.Environment, Note: input.Note, Name: strings.TrimSpace(input.Name), IP: address, Port: input.Port, Username: strings.TrimSpace(input.Username), EncryptedPassword: encrypted}
 	if err := a.DB.Create(&server).Error; err != nil {
 		fail(c, http.StatusConflict, "server endpoint already exists")
 		return
@@ -121,7 +124,7 @@ func (a *API) updateServer(c *gin.Context) {
 		return
 	}
 	var input serverInput
-	if err := c.ShouldBindJSON(&input); err != nil || strings.TrimSpace(input.Username) == "" {
+	if err := c.ShouldBindJSON(&input); err != nil || !validRuntime(input.NginxMode, input.NginxContainer) || strings.TrimSpace(input.Username) == "" {
 		fail(c, http.StatusBadRequest, "请填写有效的地址、端口和登录账号")
 		return
 	}
@@ -141,7 +144,7 @@ func (a *API) updateServer(c *gin.Context) {
 		return
 	}
 	username := strings.TrimSpace(input.Username)
-	changed := endpointChanged || username != server.Username || input.Password != ""
+	changed := server.NginxMode != input.NginxMode || server.NginxContainer != input.NginxContainer || endpointChanged || username != server.Username || input.Password != ""
 	if input.Password != "" {
 		server.EncryptedPassword, err = a.Cipher.Encrypt(input.Password)
 		if err != nil {
@@ -149,13 +152,14 @@ func (a *API) updateServer(c *gin.Context) {
 			return
 		}
 	}
+	server.NginxMode, server.NginxContainer = input.NginxMode, input.NginxContainer
 	server.Environment, server.Note = input.Environment, input.Note
 	server.Name, server.IP, server.Port, server.Username = strings.TrimSpace(input.Name), address, input.Port, username
 	if retry && !a.loginServer(c, server, input.Password) {
 		return
 	}
 	saveErr := a.DB.Transaction(func(tx *gorm.DB) error {
-		result := tx.Model(&server).Select("Environment", "Note", "Name", "IP", "Port", "Username", "EncryptedPassword").Updates(&server)
+		result := tx.Model(&server).Select("NginxMode", "NginxContainer", "Environment", "Note", "Name", "IP", "Port", "Username", "EncryptedPassword").Updates(&server)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -246,7 +250,13 @@ func (a *API) connectedServer(c *gin.Context, server model.Server) {
 	now := time.Now()
 	server.LastConnected = &now
 	a.DB.Model(&server).UpdateColumn("last_connected", now)
-	blocks, syncErr := a.scanAndSyncNginx(server.ID)
+	a.invalidateCheck(server.ID)
+	a.nginxSessions.Store(server.ID, a.resolveNginx(server))
+	var blocks []nginx.ServerBlock
+	var syncErr error
+	if server.NginxMode != "none" {
+		blocks, syncErr = a.scanAndSyncNginx(server.ID)
+	}
 	response := gin.H{"server": server.View(), "connected": true, "syncedServices": len(blocks)}
 	if syncErr != nil {
 		response["syncError"] = syncErr.Error()

@@ -113,8 +113,29 @@ func (a *API) replaceTarget(ctx context.Context, r *model.Release, source string
 	if r.Unit != "" && !validHealth(r.HealthURL, r.HealthSeconds) {
 		return errors.New("invalid health check")
 	}
-	backup := path.Join(path.Dir(r.Root), ".tooljelly-"+rand.Text())
-	if _, err := a.SSH.Run(r.ServerID, swapScript(*r, source, backup)); err != nil {
+	remote := *r
+	exact := false
+	if r.Unit == "" {
+		rt := a.runtimeFor(r.ServerID)
+		target, mounted, e := rt.siteRoot(r.Root)
+		if e != nil {
+			return e
+		}
+		if rt.name != r.NginxContainer || r.HostRoot != "" && r.HostRoot != target {
+			return errors.New("website changed")
+		}
+		if e := a.checkWrite(r.ServerID, target); e != nil {
+			return e
+		}
+		remote.Root = target
+		exact = mounted
+	}
+	backup := path.Join(path.Dir(remote.Root), ".tooljelly-"+rand.Text())
+	script := swapScript(remote, source, backup)
+	if exact {
+		script = mountSwap(remote.Root, source, backup)
+	}
+	if _, err := a.SSH.Run(r.ServerID, script); err != nil {
 		var remote *ssh.ExitError
 		if r.Unit != "" && errors.As(err, &remote) {
 			switch remote.ExitStatus() {
@@ -153,6 +174,12 @@ func (a *API) rollback(c *gin.Context) {
 		return
 	}
 	if prior.Unit == "" {
+		rt := a.runtimeFor(s.ID)
+		mapped, _, mapErr := rt.siteRoot(prior.Root)
+		if mapErr != nil || rt.name != prior.NginxContainer || prior.HostRoot != "" && prior.HostRoot != mapped {
+			fail(c, 409, "website changed")
+			return
+		}
 		files, err := a.scanNginx(s.ID)
 		if err != nil {
 			fail(c, 502, err.Error())
@@ -171,7 +198,7 @@ func (a *API) rollback(c *gin.Context) {
 			return
 		}
 	}
-	record := model.Release{ServerID: s.ID, Root: prior.Root, Unit: prior.Unit, ProjectID: prior.ProjectID, Port: prior.Port, Environment: prior.Environment, Kind: "rollback"}
+	record := model.Release{NginxContainer: prior.NginxContainer, HostRoot: prior.HostRoot, ServerID: s.ID, Root: prior.Root, Unit: prior.Unit, ProjectID: prior.ProjectID, Port: prior.Port, Environment: prior.Environment, Kind: "rollback"}
 	record.HealthURL, record.HealthSeconds = prior.HealthURL, prior.HealthSeconds
 	if !a.beginRelease(c, &record) {
 		return

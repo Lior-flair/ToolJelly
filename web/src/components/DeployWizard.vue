@@ -28,6 +28,7 @@ type Mode = 'create' | 'replace'
 type Phase = 'form' | 'deploying' | 'success'
 type StageState = 'wait' | 'running' | 'done' | 'error'
 type Suggestion = {
+  hostPort?: number
   port: number
   root: string
   renamed: boolean
@@ -135,7 +136,8 @@ const stageLabels = computed<Record<string, string>>(() => ({
 }))
 const targetRoot = computed(() => isCreate.value ? suggestion.value?.root : selectedService.value?.rootPath)
 const publishedPort = computed(() => isCreate.value ? suggestion.value?.port : selectedService.value?.listenPort)
-const websiteURL = computed(() => siteURL(props.server, publishedPort.value, selectedService.value?.raw))
+const accessPort = computed(() => (isCreate.value ? suggestion.value?.hostPort : selectedService.value?.hostPort) ?? publishedPort.value)
+const websiteURL = computed(() => siteURL(props.server, accessPort.value, selectedService.value?.raw))
 
 async function copyWebsiteURL() {
   if (!websiteURL.value) return
@@ -662,7 +664,7 @@ defineExpose({ busy, phase })
       <dl class="success-details">
         <div><dt>{{ t('服务器') }}</dt><dd>{{ server.name || server.ip }}</dd></div>
         <div><dt>{{ t('网站') }}</dt><dd>{{ isCreate ? siteName : (selectedService && serviceName(selectedService)) }}</dd></div>
-        <div><dt>{{ isCreate ? t('发布端口') : t('更新端口') }}<FieldHint text="Nginx listen" /></dt><dd>{{ publishedPort }}</dd></div>
+        <div><dt>{{ isCreate ? t('发布端口') : t('更新端口') }}<FieldHint text="Nginx listen" /></dt><dd>{{ publishedPort }}<template v-if="accessPort && accessPort!==publishedPort"> → {{ accessPort }}</template></dd></div>
         <div><dt>{{ t('发布目录') }}</dt><dd>{{ targetRoot }}</dd></div>
       </dl>
       <section class="website-access" :aria-label="t('网站访问链接')">

@@ -49,6 +49,7 @@ func validateProfiles(profiles map[string]model.BuildProfile) error {
 }
 
 func (a *API) saveBinding(b model.SiteBinding) error {
+	b.Root = a.runtimeFor(b.ServerID).bindingPrefix() + b.Root
 	return a.DB.Clauses(clause.OnConflict{UpdateAll: true}).Create(&b).Error
 }
 
@@ -63,7 +64,15 @@ func (a *API) siteBindings(c *gin.Context) {
 			fail(c, 500, err.Error())
 			return
 		}
-		c.JSON(200, rows)
+		prefix := a.runtimeFor(id).bindingPrefix()
+		visible := make([]model.SiteBinding, 0, len(rows))
+		for _, row := range rows {
+			if strings.HasPrefix(row.Root, prefix+"/") {
+				row.Root = strings.TrimPrefix(row.Root, prefix)
+				visible = append(visible, row)
+			}
+		}
+		c.JSON(200, visible)
 		return
 	}
 	var b model.SiteBinding
@@ -73,6 +82,7 @@ func (a *API) siteBindings(c *gin.Context) {
 	}
 	b.ServerID = id
 	if b.ProjectID == 0 {
+		b.Root = a.runtimeFor(id).bindingPrefix() + b.Root
 		if err := a.DB.Delete(&b).Error; err != nil {
 			fail(c, 500, err.Error())
 			return
@@ -133,7 +143,7 @@ func (a *API) deployProject(c *gin.Context) {
 	port, _ := strconv.Atoi(c.PostForm("port"))
 	binding := model.SiteBinding{ServerID: id, ProjectID: p.ID, Root: c.PostForm("root"), Port: port, Environment: env}
 	var count int64
-	if err := a.DB.Model(&model.SiteBinding{}).Where("server_id=? AND root=? AND port=? AND project_id<>?", id, binding.Root, port, p.ID).Count(&count).Error; err != nil || count != 0 {
+	if err := a.DB.Model(&model.SiteBinding{}).Where("server_id=? AND root=? AND port=? AND project_id<>?", id, a.runtimeFor(id).bindingPrefix()+binding.Root, port, p.ID).Count(&count).Error; err != nil || count != 0 {
 		fail(c, 409, "website linked to a different project")
 		return
 	}

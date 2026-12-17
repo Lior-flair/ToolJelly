@@ -100,10 +100,19 @@ func (a *API) suggestDeployment(c *gin.Context) {
 		}
 	}
 
-	firewallKind, firewallEnabled := a.remoteFirewallState(id)
+	rt := a.runtimeFor(id)
+	parent = rt.siteParent(parent)
+	var firewallKind string
+	var firewallEnabled bool
+	if rt.container == "" || rt.hostNetwork {
+		firewallKind, firewallEnabled = a.remoteFirewallState(id)
+	}
 	port, portErr := selectDeploymentPort(reference, input.Port, used, func(candidate int) bool {
 		return !firewallEnabled || a.remoteFirewallAllows(id, firewallKind, candidate)
 	})
+	if rt.container != "" && !rt.hostNetwork {
+		port, portErr = rt.suggestPort(reference, input.Port, used)
+	}
 	if portErr != nil {
 		fail(c, http.StatusConflict, portErr.Error())
 		return
@@ -114,14 +123,19 @@ func (a *API) suggestDeployment(c *gin.Context) {
 	root := path.Join(parent, baseName)
 	renamed := false
 	for attempt := 0; attempt < 8; attempt++ {
-		output, runErr := a.SSH.Run(id, `if [ -e `+shellQuote(root)+` ]; then echo exists; else echo available; fi`)
+		host, e := rt.mapped(root, true)
+		if e != nil {
+			fail(c, 409, e.Error())
+			return
+		}
+		output, runErr := a.SSH.Run(id, `if [ -e `+shellQuote(host)+` ]; then echo exists; else echo available; fi`)
 		if runErr != nil {
 			fail(c, http.StatusBadGateway, "could not inspect the destination directory")
 			return
 		}
 		if strings.TrimSpace(string(output)) == "available" {
 			c.JSON(http.StatusOK, gin.H{
-				"port": port, "root": root, "renamed": renamed,
+				"hostPort": rt.port(port), "port": port, "root": root, "renamed": renamed,
 				"firewallEnabled": firewallEnabled, "firewallKind": firewallKind, "portAllowed": portAllowed,
 			})
 			return
@@ -190,9 +204,26 @@ func (a *API) validateDeployment(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "valid port and absolute root path are required")
 		return
 	}
-	portOutput, _ := a.SSH.Run(id, fmt.Sprintf(`nginx -T 2>/dev/null | grep -Eq '^[[:space:]]*listen[[:space:]]+%d([[:space:];]|$)' && echo used || true`, input.Port))
+	rt := a.runtimeFor(id)
+	host, e := rt.mapped(input.Root, true)
+	if e != nil {
+		fail(c, 409, e.Error())
+		return
+	}
+	input.Root = host
+	blocks, e := a.scanAndSyncNginx(id)
+	if e != nil {
+		fail(c, 502, e.Error())
+		return
+	}
+	used := rt.port(input.Port) == 0
+	for _, b := range blocks {
+		if b.ListenPort == input.Port {
+			used = true
+		}
+	}
 	pathOutput, _ := a.SSH.Run(id, `if [ -d `+shellQuote(input.Root)+` ]; then if [ -n "$(find `+shellQuote(input.Root)+` -mindepth 1 -maxdepth 1 -print -quit)" ]; then echo nonempty; else echo empty; fi; elif [ -e `+shellQuote(input.Root)+` ]; then echo file; else echo missing; fi`)
-	c.JSON(http.StatusOK, gin.H{"portInUse": strings.TrimSpace(string(portOutput)) == "used", "pathState": strings.TrimSpace(string(pathOutput))})
+	c.JSON(http.StatusOK, gin.H{"portInUse": used, "pathState": strings.TrimSpace(string(pathOutput))})
 }
 
 func (a *API) deploy(c *gin.Context) { a.publishDeployment(c, nil) }
@@ -205,6 +236,16 @@ func (a *API) publishDeployment(c *gin.Context, release *projectRelease) {
 	port, _ := strconv.Atoi(c.PostForm("port"))
 	root, mode := c.PostForm("root"), c.DefaultPostForm("mode", "create")
 	buildMode := c.DefaultPostForm("buildMode", "auto")
+	rt := a.runtimeFor(id)
+	hostRoot, _, mapErr := rt.siteRoot(root)
+	if mapErr != nil {
+		fail(c, 409, mapErr.Error())
+		return
+	}
+	if mode == "create" && rt.port(port) == 0 {
+		fail(c, 409, "请先在 Docker 中发布该容器端口")
+		return
+	}
 	var template *nginx.ServerBlock
 	var configCandidates []string
 	if (mode != "create" && mode != "replace") || (mode == "create" && (port < 1 || port > 65535 || !safeRoot(root))) {
@@ -242,7 +283,7 @@ func (a *API) publishDeployment(c *gin.Context, release *projectRelease) {
 		templateIndex, indexErr := strconv.Atoi(c.PostForm("templateIndex"))
 		useDefault := c.PostForm("defaultTemplate") == "true"
 		if useDefault {
-			if templateFile != "" || c.PostForm("templateIndex") != "" || !defaultSiteRootRE.MatchString(root) {
+			if templateFile != "" || c.PostForm("templateIndex") != "" || !rt.validDefaultRoot(root) {
 				fail(c, http.StatusBadRequest, "默认网站目录或配置无效")
 				return
 			}
@@ -277,11 +318,17 @@ func (a *API) publishDeployment(c *gin.Context, release *projectRelease) {
 			fail(c, http.StatusConflict, "未找到可加载新网站配置的目录，请检查网站配置的 include 规则")
 			return
 		}
-		check, _ := a.SSH.Run(id, fmt.Sprintf(`nginx -T 2>/dev/null | grep -Eq '^[[:space:]]*listen[[:space:]]+%d([[:space:];]|$)' && echo used || true`, port))
-		if strings.TrimSpace(string(check)) == "used" {
-			fail(c, http.StatusConflict, "端口已被使用，请重新选择")
+		writable := []string{}
+		for _, p := range configCandidates {
+			if mapped, e := rt.mapped(p, true); e == nil {
+				writable = append(writable, mapped)
+			}
+		}
+		if len(writable) == 0 {
+			fail(c, 409, "请将 Nginx 配置目录以可写 bind 方式挂载")
 			return
 		}
+		configCandidates = writable
 	}
 	form, err := c.MultipartForm()
 	if err != nil {
@@ -302,7 +349,7 @@ func (a *API) publishDeployment(c *gin.Context, release *projectRelease) {
 		fail(c, http.StatusBadRequest, "at least one artifact is required")
 		return
 	}
-	record := model.Release{ServerID: id, Root: root, Port: port, Kind: mode}
+	record := model.Release{NginxContainer: rt.name, HostRoot: hostRoot, ServerID: id, Root: root, Port: port, Kind: mode}
 	if release != nil {
 		record.ProjectID = release.project.ID
 		record.Environment = release.binding.Environment
@@ -353,10 +400,14 @@ func (a *API) publishDeployment(c *gin.Context, release *projectRelease) {
 		}
 		staged.Files = artifacts
 	}
-	createRoot := "mkdir -p -- " + shellQuote(root)
+	if e := a.checkWrite(id, hostRoot); e != nil {
+		failStream("publish", e)
+		return
+	}
+	createRoot := "mkdir -p -- " + shellQuote(hostRoot)
 	if mode == "create" {
 		// Reserve a new directory exclusively, even if the suggestion is stale.
-		createRoot = "mkdir -p -- " + shellQuote(path.Dir(root)) + " && mkdir -- " + shellQuote(root)
+		createRoot = "mkdir -p -- " + shellQuote(path.Dir(hostRoot)) + " && mkdir -- " + shellQuote(hostRoot)
 	}
 	if output, err := a.SSH.Run(id, createRoot); err != nil {
 		failStream("publish", fmt.Errorf("could not create deployment root %s: %v: %s", root, err, output))
@@ -443,7 +494,7 @@ func (a *API) publishDeployment(c *gin.Context, release *projectRelease) {
 			failStream("publish", err)
 			return
 		}
-	} else if output, err := a.SSH.Run(id, "cp -a "+shellQuote(workspace)+"/. "+shellQuote(root)+"/"); err != nil {
+	} else if output, err := a.SSH.Run(id, "cp -a "+shellQuote(workspace)+"/. "+shellQuote(hostRoot)+"/"); err != nil {
 		failStream("publish", fmt.Errorf("final artifact publication failed: %v: %s", err, output))
 		return
 	}
@@ -567,6 +618,9 @@ func stripNginxLineComments(source string) string {
 func (a *API) writeDeploymentConfig(id uint, candidates []string, content string) (string, error) {
 	attempts := make([]string, 0, len(candidates))
 	for _, configPath := range candidates {
+		if e := a.checkWrite(id, configPath); e != nil {
+			return "", e
+		}
 		directory := path.Dir(configPath)
 		command := `if [ ! -d ` + shellQuote(directory) + ` ]; then echo 'include directory does not exist' >&2; exit 44; fi
 if [ -e ` + shellQuote(configPath) + ` ]; then echo 'configuration file already exists' >&2; exit 45; fi

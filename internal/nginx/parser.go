@@ -8,6 +8,9 @@ import (
 )
 
 type ServerBlock struct {
+	HostPort       int             `json:"hostPort"`
+	Container      string          `json:"container,omitempty"`
+	ReadOnly       bool            `json:"readOnly,omitempty"`
 	File           string          `json:"file"`
 	Index          int             `json:"index"`
 	ListenPort     int             `json:"listenPort"`
@@ -42,8 +45,9 @@ var (
 )
 
 type ConfigFile struct {
-	Path    string `json:"path"`
-	Content string `json:"content"`
+	ReadOnly bool   `json:"readOnly,omitempty"`
+	Path     string `json:"path"`
+	Content  string `json:"content"`
 }
 
 // ParseDump splits nginx -T output into the source files reported by Nginx.

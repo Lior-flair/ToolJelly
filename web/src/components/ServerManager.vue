@@ -22,8 +22,23 @@ const emit = defineEmits<{
   'servers-changed': []
 }>()
 
-const blank = () => ({ environment:'other', note:'', name: '', ip: '', port: 22, username: 'root', password: '' })
+const blank = () => ({ nginxMode:'auto', nginxContainer:'', environment:'other', note:'', name: '', ip: '', port: 22, username: 'root', password: '' })
 const form = reactive(blank())
+const containers=ref<string[]>([])
+const nginxModes=computed(()=>[
+  {value:'auto',label:t('自动检测')},{value:'host',label:t('宿主机')},
+  {value:'docker',label:'Docker'},{value:'none',label:t('不使用 Nginx')},
+])
+watch(()=>[form.nginxMode,editing.value?.id,props.connectedId,props.open] as const,async ([mode,id,connected,open],_,onCleanup)=>{
+  containers.value=[]
+  if(!open||mode!=='docker'||!id||id!==connected) return
+  let active=true
+  onCleanup(()=>{active=false})
+  try {
+    const {data}=await api.get<string[]>('/servers/'+id+'/nginx/containers')
+    if(active) containers.value=data
+  } catch(e) { if(active) message.warning(messageOf(e)) }
+})
 const editing = ref<Server>()
 const authError = ref('')
 const passwordField = ref<{ focus: () => void }>()
@@ -33,7 +48,7 @@ const connectingId = ref<number>()
 const validAddress = computed(() => isValidServerAddress(form.ip))
 const working = computed(() => saving.value || connectingId.value != null)
 const requiresPassword = computed(() => !editing.value || !!authError.value || form.ip.trim() !== editing.value.ip || form.port !== editing.value.port)
-const canSave = computed(() => validAddress.value && form.port > 0 && form.port <= 65535 && !!form.username.trim() && Number.isInteger(form.port) && (!requiresPassword.value || !!form.password))
+const canSave = computed(() => (form.nginxMode!=='docker'||/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(form.nginxContainer)) && validAddress.value && form.port > 0 && form.port <= 65535 && !!form.username.trim() && Number.isInteger(form.port) && (!requiresPassword.value || !!form.password))
 
 function isValidServerAddress(value: string) {
   let address = value.trim()
@@ -66,7 +81,7 @@ function edit(server: Server, reason = '') {
   editing.value = server
   authError.value = reason
   const { name, ip, port, username } = server
-  Object.assign(form, { environment:server.environment||'other', note:server.note,name, ip, port, username, password: '' })
+  Object.assign(form, { nginxMode:server.nginxMode||'auto', nginxContainer:server.nginxContainer||'', environment:server.environment||'other', note:server.note,name, ip, port, username, password: '' })
   if (reason) nextTick(() => passwordField.value?.focus())
 }
 
@@ -156,7 +171,7 @@ const rows = computed(() => props.servers.filter(s =>
 
 function add(source?:Server) {
   resetForm()
-  if (source) Object.assign(form,{...blank(),ip:source.ip,port:source.port,username:source.username,name:source.name,environment:source.environment,note:source.note})
+  if (source) Object.assign(form,{...blank(),nginxMode:source.nginxMode||'auto',nginxContainer:source.nginxContainer||'',ip:source.ip,port:source.port,username:source.username,name:source.name,environment:source.environment,note:source.note})
   emit('update:open',true)
 }
 async function test() {
@@ -184,7 +199,7 @@ defineExpose({connect,add,working,connectingId})
     <div class="res-scroll">
       <table><thead><tr><th>{{ t('服务器名称') }}</th><th>{{ t('环境') }}</th><th>{{ t('状态') }}</th><th>{{ t('最近连接') }}</th><th>{{ t('操作') }}</th></tr></thead>
         <tbody><tr v-for="s in rows" :key="s.id">
-          <td><div class="res-name"><span class="res-icon backend"><CloudServerOutlined/></span><div><strong :title="s.note">{{ s.name || s.ip }}</strong><small>{{ s.username }}@{{ s.ip }}:{{ s.port }}</small></div></div></td>
+          <td><div class="res-name"><span class="res-icon backend"><CloudServerOutlined/></span><div><strong :title="s.note">{{ s.name || s.ip }}</strong><small>{{ s.username }}@{{ s.ip }}:{{ s.port }}<template v-if="s.nginxMode==='docker'"> · Docker / {{ s.nginxContainer }}</template></small></div></div></td>
           <td :class="{invalid:s.environment==='production'}">{{ environments[s.environment] || '—' }}</td>
           <td><em v-if="connectingId===s.id">{{ t('连接中…') }}</em><em v-else-if="connectedId===s.id">● {{ t('已连接') }}</em><span v-else>{{ failed===s.id?t('连接失败'):t('未连接') }}</span></td>
           <td>{{ dateLabel(s.lastConnected) }}</td>
@@ -229,6 +244,12 @@ defineExpose({connect,add,working,connectingId})
         <a-form-item :label="t('连接端口')" :extra="t('默认端口为 22')"><a-input-number v-model:value="form.port" :min="1" :max="65535" /></a-form-item>
         <a-form-item :label="t('备注名称（可选）')"><a-input v-model:value="form.name" :placeholder="t('例如：公司网站服务器')" /></a-form-item>
         <a-form-item :label="t('环境')"><a-select v-model:value="form.environment" :options="Object.entries(environments).map(([value,label])=>({value,label}))"/></a-form-item>
+        <a-form-item :label="t('Nginx 运行环境')">
+          <a-select v-model:value="form.nginxMode" :options="nginxModes"/>
+        </a-form-item>
+        <a-form-item v-if="form.nginxMode==='docker'" :label="t('Nginx 容器名称')" :extra="t('连接后可选择运行中的容器。网站和配置需使用可写的 bind 挂载。')">
+          <a-auto-complete v-model:value="form.nginxContainer" placeholder="nginx" :options="containers.map(value=>({value}))"/>
+        </a-form-item>
         <a-form-item :label="t('备注')"><a-textarea v-model:value="form.note"/></a-form-item>
       </div>
     </a-form>

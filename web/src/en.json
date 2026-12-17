@@ -1,4 +1,11 @@
 {
+  "自动检测": "Auto-detect",
+  "宿主机": "Host",
+  "仅查看": "View only",
+  "不使用 Nginx": "Disabled",
+  "Nginx 运行环境": "Nginx runtime",
+  "Nginx 容器名称": "Nginx container name",
+  "连接后可选择运行中的容器。网站和配置需使用可写的 bind 挂载。": "Connect to select a running container. Editing requires writable bind mounts for sites and configuration.",
   "HTTP 健康检查（可选）": "HTTP health check (optional)",
   "填写服务器回环地址启用自动回滚。留空仅检查启动状态。": "Enter a server loopback URL for automatic rollback. Leave blank to check startup only.",
   "观察时长（秒）": "Observation period (seconds)",
